@@ -1,0 +1,82 @@
+"""How an emotion is turned into concrete synthesis parameters.
+
+IMPORTANT – honesty about expressiveness
+----------------------------------------
+Neither Kokoro-82M nor Windows SAPI exposes an emotion/style control. What we
+*can* change is:
+
+* speaking rate (real, engine-native: Kokoro ``speed`` / SAPI rate),
+* pitch (SAPI natively via XML; Kokoro via a resampling pitch shift),
+* loudness (output gain),
+* sentence-final punctuation, which genuinely changes Kokoro's intonation
+  (``!`` gives a more emphatic contour, ``?`` a rising one).
+
+These produce a *hint* of the emotion – e.g. whispering is rendered as quieter,
+slower speech, NOT a breathy whisper; sarcasm cannot be conveyed at all beyond
+a slightly slower, flatter delivery. ``supported`` documents this per emotion
+and the UI surfaces it, so the app never claims more than it does.
+See docs/EMOTION.md for measurements.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from .emotions import Emotion
+
+
+@dataclass(frozen=True)
+class DeliveryStyle:
+    speed: float = 1.0  # multiplier on the voice's speed
+    pitch: float = 1.0  # multiplier on the voice's pitch
+    gain: float = 1.0  # linear output gain
+    final_punctuation: str | None = None  # replace a final '.' with this
+    support: str = "approximate"  # 'native' | 'approximate' | 'unsupported'
+    note: str = ""
+
+
+DELIVERY: dict[Emotion, DeliveryStyle] = {
+    Emotion.NEUTRAL: DeliveryStyle(support="native", note="Default voice delivery."),
+    Emotion.HAPPY: DeliveryStyle(speed=1.06, pitch=1.04, gain=1.0, final_punctuation="!",
+                                 note="Slightly faster and brighter; emphatic punctuation."),
+    Emotion.SAD: DeliveryStyle(speed=0.88, pitch=0.96, gain=0.85,
+                               note="Slower, lower and quieter. No crying/tremor is possible."),
+    Emotion.ANGRY: DeliveryStyle(speed=1.05, pitch=0.98, gain=1.15, final_punctuation="!",
+                                 note="Louder and clipped with emphatic intonation."),
+    Emotion.EXCITED: DeliveryStyle(speed=1.12, pitch=1.06, gain=1.08, final_punctuation="!",
+                                   note="Faster, higher, emphatic intonation."),
+    Emotion.FEARFUL: DeliveryStyle(speed=1.08, pitch=1.05, gain=0.9,
+                                   note="Quicker, higher and quieter. No trembling voice quality."),
+    Emotion.WHISPERING: DeliveryStyle(speed=0.92, pitch=1.0, gain=0.45,
+                                      note="Rendered as quiet, slower speech. Engines cannot produce "
+                                           "an actual (unvoiced) whisper."),
+    Emotion.SHOUTING: DeliveryStyle(speed=1.0, pitch=1.06, gain=1.35, final_punctuation="!",
+                                    note="Louder, raised pitch, emphatic intonation. Not a true "
+                                         "shouted voice quality."),
+    Emotion.CALM: DeliveryStyle(speed=0.93, pitch=0.99, gain=0.92,
+                                note="Slower and softer."),
+    Emotion.SARCASTIC: DeliveryStyle(speed=0.94, pitch=0.98, gain=1.0, support="unsupported",
+                                     note="No engine here can express sarcasm; delivery is only "
+                                          "slightly slower and flatter."),
+}
+
+
+def delivery_for(emotion: Emotion | None) -> DeliveryStyle:
+    return DELIVERY.get(emotion or Emotion.NEUTRAL, DELIVERY[Emotion.NEUTRAL])
+
+
+def apply_final_punctuation(says: list[str], style: DeliveryStyle) -> list[str]:
+    """Return a copy of the per-word spoken strings with the sentence-final
+    punctuation adjusted for the delivery style (only '.' -> '!')."""
+    if not style.final_punctuation:
+        return list(says)
+    out = list(says)
+    for i in range(len(out) - 1, -1, -1):
+        s = out[i]
+        if not s:
+            continue
+        stripped = s.rstrip("\"'”’)")
+        tail = s[len(stripped):]
+        if stripped.endswith(".") and not stripped.endswith(".."):
+            out[i] = stripped[:-1] + style.final_punctuation + tail
+        break
+    return out

@@ -1,0 +1,16 @@
+# Python 3.10 - 3.12 (Kokoro/misaki/spaCy do not support 3.13 yet).
+#
+# Install the CPU build of PyTorch FIRST (much smaller than the CUDA build):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+# setup.bat does this for you.
+
+PySide6>=6.6            # UI + Qt Multimedia (LGPL-3.0)
+PyMuPDF>=1.24           # PDF rendering & word coordinates (AGPL-3.0)
+numpy>=1.24
+psutil>=5.9             # performance panel
+kokoro>=0.9.4           # Kokoro-82M TTS (Apache-2.0); pulls misaki[en], spaCy, transformers
+torch>=2.2              # see note above (CPU wheel)
+huggingface_hub>=0.20   # used only by scripts/setup_models.py
+comtypes>=1.2; sys_platform == "win32"   # Windows SAPI engine
+nvidia-ml-py>=12        # optional: GPU usage in the performance panel
+pytest>=8               # test suite

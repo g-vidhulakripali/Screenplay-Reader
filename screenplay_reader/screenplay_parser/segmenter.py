@@ -1,0 +1,289 @@
+"""Blocks -> playable sentences (segments) with per-word spoken forms.
+
+Each :class:`SpokenWord` pairs the original PDF word (for highlighting) with
+the string actually sent to the TTS engine. Words that are displayed but not
+read (scene numbers, inline "(beat)", stripped camera prefixes) get ``say=""``
+so they are never highlighted as spoken.
+"""
+from __future__ import annotations
+
+import re
+
+from ..emotion_engine import Emotion, emotion_from_direction, infer_emotion
+from ..pdf_engine.models import Word
+from .models import NARRATOR, Block, BlockType, ParseOptions, Segment, SpokenWord
+from .patterns import (ABBREVIATIONS, ACRONYMS, CAMERA_LINE_RE, CAMERA_MOVE_RE,
+                       CAMERA_PREFIX_RE, SENTENCE_END_RE)
+
+_DASHES = {"-", "--", "---", "–", "—", "––", "——"}
+_QUOTE_MAP = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"'})
+MAX_SENTENCE_WORDS = 40
+
+
+def _alnum(s: str) -> bool:
+    return any(c.isalnum() for c in s)
+
+
+def speakable(text: str, names: set[str]) -> str:
+    """Spoken form of a single displayed word."""
+    t = text.translate(_QUOTE_MAP)
+    if t in _DASHES:
+        return ","
+    t = t.replace("&", "and")
+    t = re.sub(r"(?<=\w)(?:--|—|–)(?=\w)", ", ", t)
+    t = re.sub(r"(?:--|—|–)$", ",", t)
+    t = re.sub(r"^(?:--|—|–)", "", t)
+    core = re.sub(r"'[sS]$", "", re.sub(r"[^A-Za-z']", "", t))  # ignore a possessive 's
+    if len(core) >= 2 and core.isupper():
+        bare = core.replace("'", "")
+        name_hit = bare in names or any(bare == n.replace(" ", "") for n in names)
+        is_acronym = bare in ACRONYMS or (len(bare) <= 3 and not re.search(r"[AEIOUY]", bare))
+        if name_hit or not is_acronym:
+            t = re.sub(r"[A-Za-z][A-Za-z']*", lambda m: m.group(0).capitalize(), t)
+    return t
+
+
+def scene_heading_says(words: list[Word]) -> list[str]:
+    says: list[str] = []
+    n = len(words)
+    for i, w in enumerate(words):
+        t = w.text.translate(_QUOTE_MAP)
+        up = t.upper().rstrip(".:")
+        if (i == 0 or i == n - 1) and re.fullmatch(r"\d+[A-Z]{0,2}\.?", t):
+            says.append("")  # production scene number
+        elif up in {"INT./EXT", "INT/EXT", "I/E", "EXT./INT", "EXT/INT"}:
+            says.append("Interior, exterior.")
+        elif up == "INT":
+            says.append("Interior.")
+        elif up == "EXT":
+            says.append("Exterior.")
+        elif up == "EST":
+            says.append("Establishing.")
+        elif t in _DASHES:
+            says.append("")
+            for j in range(len(says) - 2, -1, -1):
+                if says[j]:
+                    if not says[j].endswith((".", ",")):
+                        says[j] += "."
+                    break
+        else:
+            says.append(t.capitalize() if t.isupper() else t)
+    for j in range(len(says) - 1, -1, -1):
+        if says[j]:
+            if not says[j].endswith((".", "!", "?")):
+                says[j] = says[j].rstrip(",") + "."
+            break
+    return says
+
+
+def ends_sentence(words: list[SpokenWord], i: int) -> bool:
+    t = words[i].word.text.translate(_QUOTE_MAP)
+    if not SENTENCE_END_RE.search(t):
+        return False
+    low = t.lower().strip("\"')(")
+    if low in ABBREVIATIONS or re.fullmatch(r"[A-Z]\.", t) or re.fullmatch(r"(?:[A-Z]\.){2,}", t):
+        return False
+    if t.endswith(("...", "…")) and i + 1 < len(words):
+        nxt = words[i + 1].word.text.lstrip("\"'(")
+        if nxt[:1].islower():
+            return False
+    return True
+
+
+def split_sentences(words: list[SpokenWord]) -> list[list[SpokenWord]]:
+    out: list[list[SpokenWord]] = []
+    cur: list[SpokenWord] = []
+    for i, sw in enumerate(words):
+        cur.append(sw)
+        if ends_sentence(words, i):
+            out.append(cur)
+            cur = []
+    if cur:
+        out.append(cur)
+    # Very long sentences are split at clause punctuation to keep latency low.
+    final: list[list[SpokenWord]] = []
+    for s in out:
+        while len(s) > MAX_SENTENCE_WORDS:
+            cut = None
+            for j in range(len(s) // 2, len(s) - 5):
+                if s[j].word.text.endswith((";", ":", ",")):
+                    cut = j + 1
+                    break
+            if cut is None:
+                for j in range(len(s) // 2, 5, -1):
+                    if s[j].word.text.endswith((";", ":", ",")):
+                        cut = j + 1
+                        break
+            if cut is None:
+                break
+            final.append(s[:cut])
+            s = s[cut:]
+        final.append(s)
+    return final
+
+
+def is_complete(sentence: list[SpokenWord]) -> bool:
+    return bool(sentence) and ends_sentence(sentence, len(sentence) - 1)
+
+
+def strip_camera_prefix(sentence: list[SpokenWord]) -> list[SpokenWord] | None:
+    """Silence camera language at the start of an action sentence.
+
+    Returns the sentence (with prefix words silenced) or ``None`` if nothing
+    story-relevant remains (pure technical direction)."""
+    text = " ".join(sw.word.text for sw in sentence)
+    if CAMERA_MOVE_RE.search(text):
+        return None
+    letters = [c for c in text if c.isalpha()]
+    if letters and all(c.isupper() for c in letters) and CAMERA_LINE_RE.match(text):
+        m = CAMERA_PREFIX_RE.match(text)
+        if not m or not _alnum(text[m.end():]):
+            return None
+    m = CAMERA_PREFIX_RE.match(text)
+    if not m:
+        return sentence
+    cut = m.end()
+    pos = 0
+    first_kept = None
+    for i, sw in enumerate(sentence):
+        end = pos + len(sw.word.text)
+        if end <= cut:
+            sw.say = ""
+        elif first_kept is None:
+            first_kept = i
+        pos = end + 1
+    remaining = [sw for sw in sentence if sw.say and _alnum(sw.say)]
+    if len(remaining) < 2:
+        return None
+    if first_kept is not None and sentence[first_kept].say:
+        s = sentence[first_kept].say
+        sentence[first_kept].say = s[:1].upper() + s[1:]
+    return sentence
+
+
+def _silence_inline_parentheticals(words: list[SpokenWord]) -> str | None:
+    """Silence ``(beat)``-style asides inside dialogue; return the last direction text."""
+    depth = 0
+    direction: list[str] = []
+    last = None
+    for sw in words:
+        t = sw.word.text
+        opens, closes = t.count("("), t.count(")")
+        if depth > 0 or opens:
+            sw.say = ""
+            direction.append(t)
+        depth += opens - closes
+        if depth <= 0 and direction:
+            last = " ".join(direction)
+            direction = []
+            depth = 0
+    return last
+
+
+def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) -> list[Segment]:
+    segments: list[Segment] = []
+    carry: dict | None = None  # unfinished sentence waiting for the next page
+    speech_emotion: Emotion | None = None
+    speech_direction = ""
+
+    def emit(kind: str, speaker: str, sentence: list[SpokenWord], block: Block, n: int,
+             explicit: Emotion | None = None, direction: str = "") -> None:
+        if not any(sw.say and _alnum(sw.say) for sw in sentence):
+            return
+        seg = Segment(index=len(segments), key=f"{block.id}#s{n}", kind=kind, speaker=speaker,
+                      words=sentence, block_id=block.id, scene_index=block.scene_index,
+                      explicit_emotion=explicit, explicit_direction=direction)
+        if kind == "dialogue" and options.infer_emotions and explicit is None:
+            emo, conf = infer_emotion(seg.speak_text)
+            if emo != Emotion.NEUTRAL and conf > 0:
+                seg.inferred_emotion = emo
+        segments.append(seg)
+
+    def flush_carry() -> None:
+        nonlocal carry
+        if carry:
+            emit(carry["kind"], carry["speaker"], carry["words"], carry["block"], carry["n"],
+                 carry.get("explicit"), carry.get("direction", ""))
+        carry = None
+
+    for block in blocks:
+        bt = block.type
+        if bt == BlockType.FURNITURE:
+            continue
+        if bt == BlockType.TITLE:
+            if not options.read_title_page:
+                continue
+            bt = BlockType.ACTION
+        if bt == BlockType.CHARACTER:
+            exts = (block.extension or "")
+            emo = None
+            for ext in re.findall(r"\(([^)]*)\)", exts):
+                emo = emotion_from_direction(ext) or emo
+            speech_emotion = emo
+            speech_direction = exts if emo else ""
+            # Same speaker continuing after a page break keeps the carry.
+            if carry and not (carry["kind"] == "dialogue" and carry["speaker"] == block.character
+                              and block.page > carry["block"].page):
+                flush_carry()
+            continue
+        if bt == BlockType.PARENTHETICAL:
+            emo = emotion_from_direction(block.text)
+            if emo is not None:
+                speech_emotion = emo
+                speech_direction = block.text
+            if options.read_parentheticals:
+                flush_carry()
+                words = [SpokenWord(w, speakable(w.text, names).strip("()")) for w in block.words]
+                emit("parenthetical", NARRATOR, words, block, 0)
+            continue
+        if bt not in (BlockType.SCENE_HEADING, BlockType.ACTION, BlockType.DIALOGUE):
+            if bt not in (BlockType.TRANSITION, BlockType.CAMERA, BlockType.IGNORED):
+                flush_carry()
+            continue
+        if bt == BlockType.SCENE_HEADING:
+            flush_carry()
+            speech_emotion = None
+            if options.read_scene_headings:
+                says = scene_heading_says(block.words)
+                emit("scene", NARRATOR, [SpokenWord(w, s) for w, s in zip(block.words, says)], block, 0)
+            continue
+
+        kind = "dialogue" if bt == BlockType.DIALOGUE else "narration"
+        speaker = (block.character or "UNKNOWN") if kind == "dialogue" else NARRATOR
+        words = [SpokenWord(w, speakable(w.text, names)) for w in block.words]
+        if kind == "dialogue":
+            inline = _silence_inline_parentheticals(words)
+            inline_emo = emotion_from_direction(inline) if inline else None
+            if inline_emo:
+                speech_emotion, speech_direction = inline_emo, inline
+        else:
+            speech_emotion = None
+        explicit = speech_emotion if kind == "dialogue" else None
+        direction = speech_direction if explicit else ""
+
+        if carry and carry["kind"] == kind and carry["speaker"] == speaker and \
+                block.page > carry["block"].page:
+            words = carry["words"] + words
+            first_block, n0 = carry["block"], carry["n"]
+            carry = None
+        else:
+            flush_carry()
+            first_block, n0 = block, 0
+
+        sentences = split_sentences(words)
+        for k, sent in enumerate(sentences):
+            owner = first_block if k == 0 else block
+            n = n0 if k == 0 else k
+            if kind == "narration":
+                sent = strip_camera_prefix(sent)
+                if sent is None:
+                    continue
+            if k == len(sentences) - 1 and not is_complete(sent):
+                carry = {"kind": kind, "speaker": speaker, "words": sent, "block": owner, "n": n,
+                         "explicit": explicit, "direction": direction}
+                continue
+            emit(kind, speaker, sent, owner, n, explicit, direction)
+    flush_carry()
+    for i, s in enumerate(segments):
+        s.index = i
+    return segments

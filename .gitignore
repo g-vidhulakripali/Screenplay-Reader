@@ -1,0 +1,56 @@
+# ---- Python ---------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+*.spec
+
+# ---- Virtual environments ---------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# ---- Test / coverage / tooling caches ---------------------------------------
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.tox/
+
+# ---- Downloaded models (re-created by scripts/setup_models.py, ~330 MB) -----
+models/
+
+# ---- Generated audio ------------------------------------------------------
+emotion_samples/
+audio_cache/
+*.wav
+
+# ---- Your own screenplays: never commit them (privacy / copyright) ---------
+*.pdf
+!assets/sample_screenplay.pdf
+
+# ---- Logs, databases, local data --------------------------------------------
+*.log
+*.sqlite3
+*.sqlite3-*
+*.db
+
+# ---- Secrets / local config -------------------------------------------------
+.env
+.env.*
+.claude/settings.local.json
+
+# ---- Editors and OS ---------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

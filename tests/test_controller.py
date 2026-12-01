@@ -1,0 +1,218 @@
+"""Playback controller: play/pause/resume/replay/navigation, word sync, and
+live voice / engine switching without losing position or duplicating text."""
+import pytest
+
+from screenplay_reader.app.controller import ReadingController, State
+from screenplay_reader.character_manager import CharacterManager
+from screenplay_reader.screenplay_parser.models import NARRATOR
+from screenplay_reader.speech_engine.registry import EngineRegistry
+from screenplay_reader.speech_engine.service import GenerationService
+from screenplay_reader.storage import AppSettings, AudioCache
+from tests.conftest import wait_until
+from tests.fakes import FakeEngine, FakePlayer
+
+
+@pytest.fixture
+def env(qapp, db, tmp_path, script):
+    fa, fb = FakeEngine("fake"), FakeEngine("fake2", ms_per_char=12)
+    reg = EngineRegistry(extra={"fake": fa, "fake2": fb})
+    cache = AudioCache(db, tmp_path / "cache")
+    svc = GenerationService(reg, cache)
+    settings = AppSettings()
+    settings.engine_id = "fake"
+    settings.sentence_gap_ms = 0
+    cm = CharacterManager()
+    cm.ensure_characters({n: c.pronoun_hint for n, c in script.characters.items()})
+    cm.assign_voices(fa, list(script.characters))
+    player = FakePlayer()
+    ctl = ReadingController(svc, reg, cm, settings, player, FakePlayer())
+    words, segs = [], []
+    ctl.word_changed.connect(lambda i, w: words.append((i, w)))
+    ctl.segment_changed.connect(lambda i: segs.append(i))
+    ctl.set_script(script)
+    yield dict(ctl=ctl, player=player, svc=svc, fa=fa, fb=fb, cm=cm, settings=settings, words=words,
+               segs=segs, app=qapp, script=script, cache=cache)
+    svc.shutdown()
+
+
+def play_until_playing(e, index=None):
+    ctl = e["ctl"]
+    assert wait_until(e["app"], lambda: ctl.state == State.PLAYING and
+                      (index is None or ctl.index == index)), ctl.state
+
+
+def test_play_generates_then_plays_with_word_sync(env):
+    ctl, player = env["ctl"], env["player"]
+    ctl.play()
+    assert ctl.state in (State.BUFFERING, State.PLAYING)
+    play_until_playing(env, 0)
+    audio = ctl.current_audio
+    assert audio and audio.timings and all(t.source == "engine" for t in audio.timings)
+    seg = env["script"].segments[0]
+    spoken = [i for i, sw in enumerate(seg.words) if sw.say]
+    seen = []
+    for t in audio.timings:  # walk the clock through every word
+        player.pos = t.start_ms + 1
+        ctl._on_tick()
+        seen.append(ctl.current_word)
+    assert seen == spoken  # each spoken word highlighted in order, silent words skipped
+
+
+def test_pause_resume_and_replay(env):
+    ctl, player = env["ctl"], env["player"]
+    ctl.play()
+    play_until_playing(env, 0)
+    player.pos = 120
+    ctl.pause()
+    assert ctl.state == State.PAUSED and not player.playing
+    files = list(player.played)
+    ctl.play()  # resume, not restart
+    assert ctl.state == State.PLAYING and player.playing and player.played == files
+    assert player.pos == 120
+    ctl.repeat()
+    play_until_playing(env, 0)
+    assert player.played[-1] == files[-1] and len(player.played) == len(files) + 1
+
+
+def test_sequential_playback_without_gaps_or_duplicates(env):
+    ctl, player = env["ctl"], env["player"]
+    ctl.play()
+    played_indices = []
+    for k in range(6):
+        play_until_playing(env, k)
+        played_indices.append(ctl.index)
+        player.finish()
+    assert played_indices == list(range(6))
+
+
+def test_navigation(env):
+    ctl = env["ctl"]
+    ctl.next()
+    ctl.next()
+    assert ctl.index == 2 and ctl.state != State.PLAYING
+    ctl.previous()
+    assert ctl.index == 1
+    ctl.jump_to(10, autoplay=True)
+    play_until_playing(env, 10)
+    ctl.next()
+    play_until_playing(env, 11)
+    ctl.stop()
+    assert ctl.state == State.STOPPED and ctl.index == 11
+
+
+def test_voice_change_applies_from_next_sentence(env):
+    ctl, player, cm, fa = env["ctl"], env["player"], env["cm"], env["fa"]
+    segs = env["script"].segments
+    i = next(k for k, s in enumerate(segs) if s.speaker == "ELI" and segs[k + 1].speaker == "ELI")
+    ctl.jump_to(i, autoplay=True)
+    play_until_playing(env, i)
+    current_file = player.played[-1]
+    old_voice = ctl.current_audio.voice_id
+    new_voice = next(v.id for v in fa.list_voices() if v.id != old_voice and v.gender == "male")
+    cm.set_voice("ELI", "fake", new_voice)
+    ctl.invalidate()
+    # current sentence keeps playing, position and index unchanged
+    assert ctl.state == State.PLAYING and ctl.index == i and player.played[-1] == current_file
+    player.finish()
+    play_until_playing(env, i + 1)
+    assert ctl.current_audio.voice_id == new_voice
+    assert ctl.index == i + 1  # no restart, no skipped or repeated sentence
+
+
+def test_engine_switch_during_playback(env):
+    ctl, player, cm, settings = env["ctl"], env["player"], env["cm"], env["settings"]
+    reg = ctl.registry
+    ctl.jump_to(3, autoplay=True)
+    play_until_playing(env, 3)
+    assert ctl.current_audio.engine_id == "fake"
+    # lookahead for the old engine is cached/queued at this point
+    wait_until(env["app"], lambda: 4 in ctl._ready)
+    settings.engine_id = "fake2"
+    cm.assign_voices(reg.get("fake2"), list(env["script"].characters))
+    ctl.invalidate()
+    assert ctl.state == State.PLAYING and ctl.index == 3
+    player.finish()
+    play_until_playing(env, 4)
+    a = ctl.current_audio
+    assert a.engine_id == "fake2" and a.voice_id.startswith("fake2_")
+    assert a.timings, "word timing recalculated for the new engine"
+    # nothing from the old engine is ever served for the new settings
+    for idx, sa in ctl._ready.items():
+        assert sa.engine_id == "fake2" or (idx == 3), (idx, sa.engine_id)
+    assert env["fa"].unload_count >= 1  # only one engine resident
+
+
+def test_cache_reuse_and_speed_change(env):
+    ctl, fa = env["ctl"], env["fa"]
+    ctl.play()
+    play_until_playing(env, 0)
+    n_calls = len(fa.calls)
+    ctl.stop()
+    ctl.jump_to(0, autoplay=True)
+    play_until_playing(env, 0)
+    assert len(fa.calls) >= n_calls  # lookahead may add calls...
+    first_texts = [c for c in fa.calls if c[0] == env["script"].segments[0].speak_text]
+    assert len(first_texts) == 1  # ...but sentence 0 was never regenerated
+    env["settings"].playback_speed = 1.5
+    ctl.invalidate()
+    ctl.jump_to(0, autoplay=True)
+    play_until_playing(env, 0)
+    first_texts = [c for c in fa.calls if c[0] == env["script"].segments[0].speak_text]
+    assert len(first_texts) == 2  # new speed -> new audio, old cache not reused
+
+
+def test_end_of_script(env):
+    ctl, player = env["ctl"], env["player"]
+    finished = []
+    ctl.finished.connect(lambda: finished.append(True))
+    last = len(env["script"].segments) - 1
+    ctl.jump_to(last, autoplay=True)
+    play_until_playing(env, last)
+    player.finish()
+    assert wait_until(env["app"], lambda: finished)
+    assert ctl.state == State.STOPPED
+
+
+def test_engine_without_timing_falls_back_to_sentence_level(qapp, db, tmp_path, script):
+    eng = FakeEngine("notime", timing=False)
+    reg = EngineRegistry(extra={"notime": eng})
+    svc = GenerationService(reg, AudioCache(db, tmp_path / "c2"))
+    s = AppSettings()
+    s.engine_id = "notime"
+    player = FakePlayer()
+    ctl = ReadingController(svc, reg, CharacterManager(), s, player)
+    words = []
+    ctl.word_changed.connect(lambda i, w: words.append(w))
+    ctl.set_script(script)
+    ctl.play()
+    assert wait_until(qapp, lambda: ctl.state == State.PLAYING)
+    assert ctl.current_audio.timings == []
+    player.pos = 500
+    ctl._on_tick()
+    assert all(w == -1 for w in words)  # never fakes a word position
+    svc.shutdown()
+
+
+def test_generation_failure_is_reported_not_crashing(qapp, db, tmp_path, script):
+    class Broken(FakeEngine):
+        def synthesize(self, text, params):
+            raise RuntimeError("boom")
+    reg = EngineRegistry(extra={"broken": Broken("broken")})
+    svc = GenerationService(reg, AudioCache(db, tmp_path / "c3"))
+    s = AppSettings()
+    s.engine_id = "broken"
+    ctl = ReadingController(svc, reg, CharacterManager(), s, FakePlayer())
+    msgs = []
+    ctl.message.connect(lambda lvl, m: msgs.append((lvl, m)))
+    ctl.set_script(script)
+    ctl.play()
+    assert wait_until(qapp, lambda: ctl.state == State.PAUSED)
+    assert any(lvl == "error" for lvl, _ in msgs)
+    assert "boom" in msgs[-1][1]
+    svc.shutdown()
+
+
+def test_narrator_has_own_voice(env):
+    cm, fa = env["cm"], env["fa"]
+    narr = cm.voice_for(NARRATOR, fa)
+    assert narr not in {cm.voice_for(n, fa) for n in env["script"].characters}
