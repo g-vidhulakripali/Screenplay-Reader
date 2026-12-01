@@ -24,8 +24,10 @@ from pathlib import Path
 import numpy as np
 
 from ..app.paths import models_dir
+from dataclasses import replace
+
 from .base import (EngineCapabilities, EngineError, EngineUnavailable, SpeechEngine,
-                   SynthesisParams, SynthesisResult, VoiceInfo)
+                   SynthesisParams, SynthesisResult, VoiceInfo, assign_ages)
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +81,34 @@ def mark_stress(text: str, ranges: list[tuple[int, int]]) -> str:
     return "".join(out)
 
 
+# Median pitch (Hz) of each voice, measured by synthesising the same sentence
+# (see README "Voice ages"). Used to order voices younger -> older-sounding.
+_PITCH_HZ = {
+    "bf_alice": 218, "af_jessica": 216, "af_bella": 205, "af_heart": 203, "bf_isabella": 203,
+    "bf_lily": 197, "af_sarah": 193, "af_aoede": 186, "bf_emma": 182, "af_river": 180,
+    "af_nova": 164, "af_sky": 161, "af_nicole": 157, "af_kore": 155, "af_alloy": 146,
+    "am_santa": 173, "am_eric": 161, "bm_george": 146, "am_fenrir": 143, "am_liam": 130,
+    "bm_daniel": 127, "am_adam": 125, "bm_fable": 122, "am_michael": 120, "am_puck": 116,
+    "am_echo": 114, "bm_lewis": 114, "am_onyx": 91,
+    "nx_emma_george": 162, "nx_river_echo": 150, "nx_nova_liam": 145, "nx_sky_puck": 140,
+}
+# Pitch misleads for these: Santa is a high, jolly but elderly voice.
+_AGE_OVERRIDES = {"am_santa": "older"}
+# How animated each voice's intonation is: standard deviation of pitch in
+# semitones over the same two narration sentences (measured). Higher = livelier.
+_INTONATION_ST = {
+    "am_onyx": 8.5, "am_fenrir": 6.0, "am_puck": 5.5, "bm_lewis": 5.2, "am_santa": 4.9,
+    "af_nicole": 4.8, "am_michael": 4.7, "bm_fable": 4.7, "af_kore": 4.6, "am_adam": 4.4,
+    "am_liam": 4.4, "af_jessica": 3.8, "bf_lily": 3.7, "af_sarah": 3.7, "af_sky": 3.6,
+    "bf_alice": 3.6, "am_eric": 3.5, "af_aoede": 3.5, "af_river": 3.3, "af_heart": 3.3,
+    "bm_daniel": 3.3, "am_echo": 3.1, "bm_george": 2.9, "af_nova": 2.7, "bf_emma": 2.7,
+    "af_bella": 2.6, "bf_isabella": 2.5, "af_alloy": 2.5,
+}
+# Narrators: lively *and* clean voices first (Onyx/Lewis measure as animated
+# but partly through creaky or breathy delivery, so they are not preferred).
+PREFERRED_NARRATORS = ("am_fenrir", "am_michael", "af_kore", "am_puck", "bm_fable")
+
+
 def kokoro_dir() -> Path:
     return models_dir() / "kokoro"
 
@@ -87,6 +117,7 @@ class KokoroEngine(SpeechEngine):
     id = "kokoro"
     name = "Kokoro-82M (neural, offline)"
     version = "kokoro-v1_0"
+    preferred_narrators = PREFERRED_NARRATORS
     license = "Apache-2.0 (model weights and voices)"
     capabilities = EngineCapabilities(
         word_timing=True, native_pitch=False, pitch=True, speed=True, emotion_styles=False,
@@ -129,7 +160,14 @@ class KokoroEngine(SpeechEngine):
             if (vdir / f"{a}.pt").is_file() and (vdir / f"{b}.pt").is_file():
                 out.append(VoiceInfo(vid, name, "neutral", lang, self.id,
                                      "averaged voice embedding; androgynous presentation"))
-        return out
+        def tone(vid):
+            blend = next((b for b in _BLENDS if b[0] == vid), None)
+            if blend:
+                return sum(_INTONATION_ST.get(x, 0.0) for x in blend[2]) / 2
+            return _INTONATION_ST.get(vid, 0.0)
+        out = [replace(v, pitch_hz=_PITCH_HZ.get(v.id, 0.0), intonation_st=tone(v.id)) for v in out]
+        aged = {v.id: v for v in assign_ages(out, _AGE_OVERRIDES)}
+        return [aged[v.id] for v in out]  # keep quality order for auto-assignment
 
     @property
     def loaded(self) -> bool:

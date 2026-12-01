@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..character_manager import CharacterManager
-from ..emotion_engine import (DELIVERY, EMPHASIS_SHAPE, Emotion, EmotionSource,
+from ..emotion_engine import (DELIVERY, EMPHASIS_SHAPE, DeliveryStyle, Emotion, EmotionSource,
                               apply_final_punctuation, delivery_for, scale_style)
 from ..screenplay_parser.models import Script, Segment
 from ..speech_engine.registry import EngineRegistry
@@ -31,6 +31,10 @@ from ..storage.settings import AppSettings
 from ..synchronisation import WordTiming, word_at
 
 log = logging.getLogger(__name__)
+
+NARRATION_PACE = 1.08  # storytelling pace relative to the voice's natural rate
+NARRATION_MIN_SPEED = 0.95  # emotions never slow narration below this
+NARRATION_MIN_GAIN = 0.85  # ...or make it much quieter
 
 
 class State:
@@ -143,19 +147,29 @@ class ReadingController(QObject):
             style = scale_style(delivery_for(emotion), level)
         else:
             style = DELIVERY[Emotion.NEUTRAL]
+        narration = seg.kind in ("narration", "scene")
+        if narration:
+            # Storytelling keeps its energy: an emotion may colour the narrator
+            # (pitch, emphatic '!') but never drag it slower, quieter or into a
+            # trailing '...' - that is what made long action passages sleepy.
+            style = DeliveryStyle(speed=max(style.speed, NARRATION_MIN_SPEED), pitch=style.pitch,
+                                  gain=max(style.gain, NARRATION_MIN_GAIN),
+                                  final_punctuation=style.final_punctuation
+                                  if style.final_punctuation == "!" else None,
+                                  support=style.support, note=style.note)
         says = apply_final_punctuation([sw.say for sw in seg.words], style)
         speed, pitch = style.speed, style.pitch
-        if seg.kind in ("narration", "scene") and level != "subtle":
-            # Storytelling variety: tiny, deterministic per-sentence variation
-            # so a long run of action lines doesn't sound like a monotone list,
-            # and short punchy lines ("BOOM!", "Silence.") are given weight.
-            h = zlib.crc32(seg.key.encode())
-            spread = 0.04 if level == "dramatic" else 0.025
-            pitch *= 1 + spread * (((h & 0xFF) / 255.0) - 0.5)
-            speed *= 1 + spread * ((((h >> 8) & 0xFF) / 255.0) - 0.5)
-            spoken = sum(1 for sw in seg.words if sw.say)
-            if spoken <= 4:
-                speed *= 0.88 if level == "dramatic" else 0.94
+        if narration:
+            speed *= NARRATION_PACE
+            if level != "subtle":
+                # Per-sentence variety so a run of action lines doesn't sound
+                # like a monotone list (deterministic, so cache keys are stable).
+                h = zlib.crc32(seg.key.encode())
+                spread = 0.06 if level == "dramatic" else 0.035
+                pitch *= 1 + spread * (((h & 0xFF) / 255.0) - 0.5)
+                speed *= 1 + 0.5 * spread * ((((h >> 8) & 0xFF) / 255.0) - 0.5)
+                if sum(1 for sw in seg.words if sw.say) <= 2:  # "BOOM!", "Silence."
+                    speed *= 0.95
         emphasis: tuple[int, ...] = ()
         db, pause = 0.0, 0
         if getattr(self.settings, "word_emphasis", True):
@@ -364,14 +378,14 @@ class ReadingController(QObject):
             return gap
         cur, nxt = segs[i], segs[i + 1]
         level = getattr(self.settings, "expressiveness", "normal")
-        f = {"subtle": 0.5, "normal": 1.0, "dramatic": 1.6}.get(level, 1.0)
+        f = {"subtle": 0.5, "normal": 1.0, "dramatic": 1.2}.get(level, 1.0)
         extra = 0
         if cur.kind == "scene" or nxt.kind == "scene" or nxt.scene_index != cur.scene_index:
-            extra += 450
+            extra += 320
         elif cur.speaker != nxt.speaker:
-            extra += 180
+            extra += 100
         if cur.display_text.rstrip("\"'").endswith(("!", "...", "…", "?")):
-            extra += 120
+            extra += 60
         return gap + int(extra * f)
 
     def _on_player_finished(self) -> None:

@@ -221,7 +221,31 @@ def test_narrator_default_emotion_applies_to_action(env):
     emo, src = ctl.resolve_emotion(env["script"].segments[seg])
     assert emo == Emotion.SUSPENSEFUL and src.value == "character default"
     job = ctl.build_job(seg, 0)
-    assert job.speed < 1.0 and job.gain < 1.0 and job.says[-1].endswith("...")
+    # narration keeps its energy: coloured, but not dragged, muffled or trailing off
+    assert job.speed >= 0.95 and job.gain >= 0.85 and not job.says[-1].endswith("...")
+    # dialogue with the same emotion still slows and trails off
+    d = next(i for i, s in enumerate(env["script"].segments)
+             if s.kind == "dialogue" and s.display_text.endswith("."))
+    dseg = env["script"].segments[d]
+    dseg.user_emotion = Emotion.SUSPENSEFUL
+    try:
+        dj = ctl.build_job(d, 0)
+    finally:
+        dseg.user_emotion = None  # the script fixture is shared across tests
+        cm.profile(NARRATOR).default_emotion = Emotion.NEUTRAL.value
+    assert dj.says[-1].endswith("...") and dj.speed < job.speed
+
+
+def test_lively_narrator_choice(env):
+    from screenplay_reader.speech_engine.kokoro_engine import KokoroEngine
+    eng = KokoroEngine()
+    if not eng.list_voices():
+        pytest.skip("Kokoro voices not installed")
+    cm = env["cm"]
+    vid = cm.lively_narrator(eng)
+    info = eng.voice_info(vid)
+    heart = eng.voice_info("af_heart")
+    assert info.liveliness == "lively" and info.intonation_st > heart.intonation_st
 
 
 def test_sound_effects_are_overlaid_at_play_time(env):

@@ -90,8 +90,8 @@ Double-click **`run.bat`**, or open a screenplay directly:
 Then:
 
 1. **Open PDF…** (Ctrl+O). The page appears at once while the structure is analysed in the background.
-2. The banner reports the characters, scenes and sentences that were found. Check the **Characters** tab and change voices if you like; the speaker icon previews a voice.
-3. Press **Play** (Space). The PDF highlights the sentence and the spoken word and scrolls with the reading.
+2. The **Cast & Voices** screen opens. It lists the narrator and every character found, with their voices. Pick a voice for each one; the speaker button plays a sample. Each voice list is grouped female / male / gender-neutral and sorted from younger- to older-sounding. Ages are estimated from each voice's measured pitch, and Kokoro has no child voices. Each voice also shows a measured *liveliness*: **lively**, *expressive* or *calm*, from how much its intonation moves. Narration in a calm voice gets sleepy over long action passages. **Lively narrator** picks an animated narrator voice for you, and new screenplays default to one. Then press **Start reading**.
+3. Play, pause, speed and volume are in the bar at the bottom, under the PDF. The PDF highlights the sentence and the spoken word and scrolls with the reading. The Reader tab shows who is speaking and a fixed cast list, where the current speaker is highlighted. Use **Hide panel** (Ctrl+B) to give the PDF the full width.
 4. **Click any word** in the PDF to jump to its sentence.
 5. Close the app whenever you like. Next time it resumes where you stopped.
 
@@ -105,6 +105,7 @@ Then:
 | Ctrl+. | Stop |
 | Ctrl+O | Open |
 | Ctrl+L | Voice Lab |
+| Ctrl+B | Show / hide the right-hand panel |
 | Ctrl+I | Script Inspector |
 | Ctrl + / Ctrl − / Ctrl+0 | Zoom in / zoom out / fit width |
 
@@ -124,7 +125,7 @@ Then:
 ## Sound design and dramatic delivery
 
 - **Sound effects at the spoken word.** BOOM, BANG, KNOCK, THUNDER, CRASH, CREAK, footsteps, sirens, a phone that rings, a horn that sounds… in action lines. ALL-CAPS sound words always count; lower-case ones only when unambiguous or in context. The effects are synthesised locally. To use your own recordings, put WAVs named `boom.wav`, `knock.wav`, `thunder.wav`… in `%LOCALAPPDATA%\ScreenplayReader\sounds`.
-- **Scene ambience** (storm, rain, sea, wind, city, night, room) is chosen from each scene's heading and action. A quiet **mood score** (tension, sad, warm, action, neutral) is chosen from the scene's emotions. It crossfades between scenes and fades on pause.
+- **Background ambience and mood music** are **off by default**, because under the voices they make the reading harder to follow. You can turn them on, quietly, in Settings → *Sound design*. Ambience is chosen from each scene's heading and action (storm, rain, sea, wind, city, night, room). Mood music is chosen from the scene's emotions.
 - **Word emphasis.** Underlined, italic, bold and ALL-CAPS words in the script are stressed: the engine's own stress markup is used, plus a short pause before the word and extra loudness on it. Word timing stays exact.
 - **Expressiveness** (Subtle / Normal / Dramatic, default Dramatic) scales emotions and pauses. In Dramatic mode the narrator infers a mood from action lines and short punchy lines are slowed. Pauses are longer at scene and speaker changes.
 

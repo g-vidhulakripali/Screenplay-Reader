@@ -32,6 +32,8 @@ from .reader_panel import ReaderPanel
 from .settings_panel import SettingsPanel
 from .timeline import TimelinePanel
 from .voice_lab import VoiceLab
+from .cast_dialog import CastDialog
+from .transport_bar import TransportBar
 from ..sound_design import SoundDesigner
 from ..sound_design.bed_player import BedPlayer
 
@@ -91,6 +93,7 @@ class MainWindow(QMainWindow):
         self._words_by_page: dict[int, list] = {}
         self._extract: ExtractThread | None = None
         self._voice_lab: VoiceLab | None = None
+        self._cast_dialog: CastDialog | None = None
         self._pending_start: int | None = None
 
         self._build_ui()
@@ -171,6 +174,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.perf, "Performance")
         rl.addWidget(self.tabs, 1)
         split.addWidget(right)
+        self._right = right
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
         split.setCollapsible(0, False)
@@ -179,6 +183,8 @@ class MainWindow(QMainWindow):
         self._split = split
         self._sized = False
         outer.addWidget(split, 1)
+        self.transport = TransportBar()
+        outer.addWidget(self.transport)
         self.timeline = TimelinePanel()
         outer.addWidget(self.timeline)
         self.setCentralWidget(central)
@@ -216,6 +222,13 @@ class MainWindow(QMainWindow):
         a_in.triggered.connect(lambda: self._zoom(1.15))
         a_out.triggered.connect(lambda: self._zoom(1 / 1.15))
         a_fit.triggered.connect(self._fit)
+        self.act_panel = QAction("Show side panel", self, shortcut=QKeySequence("Ctrl+B"))
+        self.act_panel.setCheckable(True)
+        self.act_panel.setChecked(True)
+        self.act_panel.toggled.connect(lambda on: self.transport.set_panel_visible(on))
+        m.addSeparator()
+        m.addAction(self.act_panel)
+        self.addAction(self.act_panel)
         for a in (a_in, a_out, a_fit):
             m.addAction(a)
 
@@ -244,18 +257,21 @@ class MainWindow(QMainWindow):
         self.act_next.triggered.connect(c.next)
         self.act_repeat.triggered.connect(c.repeat)
         r = self.reader
-        r.play_clicked.connect(c.toggle)
-        r.stop_clicked.connect(c.stop)
-        r.prev_clicked.connect(c.previous)
-        r.next_clicked.connect(c.next)
-        r.repeat_clicked.connect(c.repeat)
-        r.speed_changed.connect(self._on_speed)
-        r.volume_changed.connect(self._on_volume)
-        r.speaker_voice_changed.connect(self._on_speaker_voice)
-        r.narrator_voice_changed.connect(lambda vid: self._set_voice(NARRATOR, vid))
+        t = self.transport
+        t.play_clicked.connect(c.toggle)
+        t.stop_clicked.connect(c.stop)
+        t.prev_clicked.connect(c.previous)
+        t.next_clicked.connect(c.next)
+        t.repeat_clicked.connect(c.repeat)
+        t.speed_changed.connect(self._on_speed)
+        t.volume_changed.connect(self._on_volume)
+        t.panel_toggled.connect(self._set_panel_visible)
+        r.edit_cast_requested.connect(self.open_cast_dialog)
+        self._wire_cast_table(r.cast)
         r.emotion_override.connect(self._on_emotion_override)
-        r.speed.setValue(int(round(self.settings.playback_speed * 100)))
-        r.volume.setValue(int(round(self.settings.volume * 100)))
+        t.speed.setValue(int(round(self.settings.playback_speed * 100)))
+        t.volume.setValue(int(round(self.settings.volume * 100)))
+        t.set_panel_visible(self.settings.show_side_panel)
 
         c.segment_changed.connect(self._on_segment_changed)
         c.word_changed.connect(self._on_word_changed)
@@ -282,8 +298,10 @@ class MainWindow(QMainWindow):
         self.timeline.seek_requested.connect(lambda i: c.jump_to(i))
 
         cp = self.chars_panel
-        cp.changed.connect(self._on_character_changed)
+        cp.changed.connect(self._on_cast_profile)
+        cp.voice_changed.connect(self._on_cast_voice)
         cp.preview_requested.connect(self._preview_character)
+        cp.table.voice_tried.connect(self._try_voice)
         cp.rename_requested.connect(self._rename_character)
         cp.voice_lab_requested.connect(self.open_voice_lab)
         cp.reassign_requested.connect(self._reassign)
@@ -478,6 +496,8 @@ class MainWindow(QMainWindow):
         self._refresh_character_views()
         if script.segments:
             self._on_segment_changed(self.controller.index)
+        if first and self.settings.show_cast_on_open and script.characters:
+            QTimer.singleShot(0, self.open_cast_dialog)
         if first:
             msgs = list(script.warnings)
             summary = (f"Found {len(script.characters)} characters, {len(script.scenes)} scenes and "
@@ -505,7 +525,7 @@ class MainWindow(QMainWindow):
 
     # ============================================================ playback UI
     def _on_state(self, state: str) -> None:
-        self.reader.set_playing(state == State.PLAYING, state == State.BUFFERING)
+        self.transport.set_playing(state == State.PLAYING, state == State.BUFFERING)
         if state == State.BUFFERING:
             self.timeline.set_status("Generating audio for this sentence…")
 
@@ -580,16 +600,14 @@ class MainWindow(QMainWindow):
             sync = (f"Word sync: engine timestamps for {q:.0%} of words"
                     + ("" if q >= 0.999 else " (rest interpolated)"))
         self.reader.show_segment(seg.kind, speaker, voice, emotion, source.value,
-                                 seg.explicit_direction if source.value == "explicit" else "",
+                                 (seg.explicit_direction if source.value == "explicit" else
+                                  f"(from the action: “{seg.inferred_note[:70]}”)"
+                                  if source.value == "inferred" and seg.inferred_note else ""),
                                  [sw.word.text for sw in seg.words], [bool(sw.say) for sw in seg.words],
                                  w, sync, {k for k, sw in enumerate(seg.words) if sw.emphasis}
                                  if self.settings.word_emphasis else None)
         self.reader.sound_label.setText(self.designer.describe(seg.index))
-        if engine is not None:
-            spk_voice = self.characters.voice_for(seg.speaker, engine) if seg.speaker != NARRATOR else None
-            self.reader.set_voice_lists(engine.list_voices(), spk_voice,
-                                        self.characters.voice_for(NARRATOR, engine),
-                                        None if seg.speaker == NARRATOR else seg.speaker)
+        self.reader.cast.highlight(seg.speaker)
         self.reader.set_emotion_choice(seg.user_emotion)
 
     def _on_pdf_click(self, page: int, x: float, y: float) -> None:
@@ -630,6 +648,16 @@ class MainWindow(QMainWindow):
         self.settings.zoom = self.pdf_view.canvas.zoom
         self.zoom_label.setText(f" {int(self.settings.zoom * 100)}% ")
 
+    def _set_panel_visible(self, visible: bool) -> None:
+        """Hide/show the right-hand panel; the PDF takes the freed space."""
+        self._right.setVisible(visible)
+        self.settings.show_side_panel = visible
+        if self.act_panel.isChecked() != visible:
+            self.act_panel.setChecked(visible)
+        if visible and self._sized:
+            w = max(800, self._split.width())
+            self._split.setSizes([int(w * 0.58), int(w * 0.42)])
+
     def _on_follow(self, on: bool) -> None:
         self.settings.follow_playback = on
         self.settings_panel.follow.setChecked(on)
@@ -643,16 +671,72 @@ class MainWindow(QMainWindow):
         self.settings.volume = v
         self.controller.set_volume(v)
 
-    def _on_speaker_voice(self, vid: str) -> None:
-        seg = self.controller.current_segment
-        if seg and seg.speaker != NARRATOR and vid:
-            self._set_voice(seg.speaker, vid)
+    # ------------------------------------------------------------- cast lists
+    def _cast_tables(self) -> list:
+        tables = [self.chars_panel.table, self.reader.cast]
+        if self._cast_dialog is not None:
+            tables.append(self._cast_dialog.table)
+        return tables
 
-    def _set_voice(self, speaker: str, vid: str) -> None:
+    def _wire_cast_table(self, table) -> None:
+        table.voice_changed.connect(self._on_cast_voice)
+        table.profile_changed.connect(self._on_cast_profile)
+        table.preview_requested.connect(self._preview_character)
+        table.voice_tried.connect(self._try_voice)
+
+    def _on_cast_voice(self, speaker: str, vid: str) -> None:
+        """A voice was picked in one cast list: store it and mirror it in the
+        others without rebuilding them (the sender widget stays alive)."""
         if not self.engine or not vid:
             return
         self.characters.set_voice(speaker, self.engine.id, vid)
-        self._on_character_changed(speaker)
+        for t in self._cast_tables():
+            t.set_voice_in_row(speaker, vid)
+        self._save_characters()
+        self.controller.invalidate()
+        self._update_reader(self.controller.current_word)
+
+    def _on_cast_profile(self, speaker: str) -> None:
+        self._save_characters()
+        self.controller.invalidate()
+
+    def _set_voice(self, speaker: str, vid: str) -> None:
+        self._on_cast_voice(speaker, vid)
+
+    def make_narrator_lively(self) -> None:
+        if self.engine is None:
+            return
+        vid = self.characters.lively_narrator(self.engine)
+        if vid:
+            self._on_cast_voice(NARRATOR, vid)
+            info = self.engine.voice_info(vid)
+            self.show_message("info", f"Narrator voice set to {info.name if info else vid} "
+                                      "(one of the most animated voices).")
+
+    def open_cast_dialog(self) -> None:
+        if not self.script or self.engine is None:
+            return
+        if self._cast_dialog is not None:
+            self._cast_dialog.raise_()
+            return
+        dlg = CastDialog(Path(self.path).stem if self.path else "screenplay",
+                         self.settings.show_cast_on_open, self)
+        self._cast_dialog = dlg
+        self._wire_cast_table(dlg.table)
+        counts = {n: c.line_count for n, c in self.script.characters.items()}
+        dlg.table.populate(self.characters, counts, self.engine)
+        dlg.start_requested.connect(self.controller.play)
+        dlg.auto_assign_requested.connect(self._reassign)
+        dlg.voice_lab_requested.connect(self.open_voice_lab)
+        dlg.lively_narrator_requested.connect(self.make_narrator_lively)
+
+        def done(_r):
+            self.settings.show_cast_on_open = dlg.show_again.isChecked()
+            self.settings.save(self.db)
+            self._cast_dialog = None
+            dlg.deleteLater()
+        dlg.finished.connect(done)
+        dlg.open()
 
     def _on_character_changed(self, speaker: str) -> None:
         self._save_characters()
@@ -681,7 +765,8 @@ class MainWindow(QMainWindow):
             return
         counts = {n: c.line_count for n, c in self.script.characters.items()}
         hints = {n: c.pronoun_hint for n, c in self.script.characters.items()}
-        self.chars_panel.populate(self.characters, counts, self.engine, hints)
+        for t in self._cast_tables():
+            t.populate(self.characters, counts, self.engine)
         self._update_reader(self.controller.current_word)
 
     def _save_characters(self) -> None:
@@ -697,6 +782,21 @@ class MainWindow(QMainWindow):
         prof = self.characters.profile(speaker)
         self.controller.preview(says, self.engine.id, self.characters.voice_for(speaker, self.engine),
                                 prof.speed, prof.pitch)
+
+    def _sample_says(self, speaker: str) -> list[str]:
+        """A real line from the script for this speaker (narrator: an action line)."""
+        segs = self.script.segments if self.script else []
+        cand = [s for s in segs if s.speaker == speaker and len([w for w in s.words if w.say]) >= 4]
+        seg = cand[0] if cand else next((s for s in segs if s.speaker == speaker), None)
+        return [sw.say for sw in seg.words] if seg else "This is how I sound.".split()
+
+    def _try_voice(self, speaker: str, vid: str) -> None:
+        """Play a sample as soon as a voice is picked (before it is saved)."""
+        if not self.engine or not vid:
+            return
+        prof = self.characters.profile(speaker)
+        self.controller.stop_preview()
+        self.controller.preview(self._sample_says(speaker), self.engine.id, vid, prof.speed, prof.pitch)
 
     def _rename_character(self, speaker: str) -> None:
         if speaker == NARRATOR or not self.script:

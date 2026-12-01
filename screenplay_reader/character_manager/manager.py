@@ -101,7 +101,7 @@ class CharacterManager:
         valid = {v.id for v in voices}
         used: set[str] = set()
         if not (only_missing and self.narrator.voices.get(engine.id) in valid):
-            vid = self._pick(voices, self.narrator.presentation, used)
+            vid = self.lively_narrator(engine) or self._pick(voices, self.narrator.presentation, used)
             if vid:
                 self.narrator.voices[engine.id] = vid
         used.add(self.narrator.voices.get(engine.id, ""))
@@ -122,6 +122,19 @@ class CharacterManager:
             if vid:
                 p.voices[engine.id] = vid
                 used.add(vid)
+
+    def lively_narrator(self, engine: SpeechEngine) -> str | None:
+        """The most animated clean voice for narration (flat narration is what
+        makes long action passages sleepy). Respects a non-'any' presentation."""
+        voices = {v.id: v for v in engine.list_voices()}
+        pres = self.narrator.presentation
+        for vid in getattr(engine, "preferred_narrators", ()):
+            v = voices.get(vid)
+            if v and pres in ("any", v.gender):
+                return vid
+        ranked = sorted((v for v in voices.values() if pres in ("any", v.gender)),
+                        key=lambda v: -v.intonation_st)
+        return ranked[0].id if ranked and ranked[0].intonation_st else None
 
     def voice_for(self, speaker: str, engine: SpeechEngine) -> str:
         p = self.profile(speaker)

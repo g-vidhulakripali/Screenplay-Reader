@@ -36,15 +36,15 @@ class DeliveryStyle:
 
 DELIVERY: dict[Emotion, DeliveryStyle] = {
     Emotion.NEUTRAL: DeliveryStyle(support="native", note="Default voice delivery."),
-    Emotion.HAPPY: DeliveryStyle(speed=1.06, pitch=1.04, gain=1.0, final_punctuation="!",
-                                 note="Slightly faster and brighter; emphatic punctuation."),
-    Emotion.SAD: DeliveryStyle(speed=0.88, pitch=0.96, gain=0.85,
+    Emotion.HAPPY: DeliveryStyle(speed=1.08, pitch=1.07, gain=1.05, final_punctuation="!",
+                                 note="Faster and brighter (higher), with emphatic intonation."),
+    Emotion.SAD: DeliveryStyle(speed=0.88, pitch=0.93, gain=0.82,
                                note="Slower, lower and quieter. No crying/tremor is possible."),
-    Emotion.ANGRY: DeliveryStyle(speed=1.05, pitch=0.98, gain=1.15, final_punctuation="!",
-                                 note="Louder and clipped with emphatic intonation."),
-    Emotion.EXCITED: DeliveryStyle(speed=1.12, pitch=1.06, gain=1.08, final_punctuation="!",
+    Emotion.ANGRY: DeliveryStyle(speed=1.07, pitch=0.95, gain=1.3, final_punctuation="!",
+                                 note="Louder, lower and clipped with emphatic intonation."),
+    Emotion.EXCITED: DeliveryStyle(speed=1.15, pitch=1.09, gain=1.12, final_punctuation="!",
                                    note="Faster, higher, emphatic intonation."),
-    Emotion.FEARFUL: DeliveryStyle(speed=1.08, pitch=1.05, gain=0.9,
+    Emotion.FEARFUL: DeliveryStyle(speed=1.1, pitch=1.08, gain=0.88,
                                    note="Quicker, higher and quieter. No trembling voice quality."),
     Emotion.WHISPERING: DeliveryStyle(speed=0.92, pitch=1.0, gain=0.45,
                                       note="Rendered as quiet, slower speech. Engines cannot produce "
@@ -79,9 +79,9 @@ def scale_style(style: DeliveryStyle, level: str) -> DeliveryStyle:
     f = EXPRESSIVENESS.get(level, 1.0)
     if f == 1.0:
         return style
-    speed = min(1.5, max(0.6, 1 + (style.speed - 1) * f))
+    speed = min(1.5, max(0.82, 1 + (style.speed - 1) * f))
     pitch = min(1.25, max(0.8, 1 + (style.pitch - 1) * f))
-    gain = min(2.5, max(0.2, style.gain ** f))
+    gain = min(2.5, max(0.35, style.gain ** f))
     return DeliveryStyle(speed, pitch, gain, style.final_punctuation, style.support, style.note)
 
 

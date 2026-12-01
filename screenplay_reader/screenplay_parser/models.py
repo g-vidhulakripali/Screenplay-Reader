@@ -86,6 +86,7 @@ class Segment:
     explicit_emotion: Emotion | None = None  # from the screenplay itself
     explicit_direction: str = ""  # the instruction text it came from
     inferred_emotion: Emotion | None = None  # optional rule-based inference
+    inferred_note: str = ""  # e.g. the action line an emotion was taken from
     user_emotion: Emotion | None = None  # user override
 
     def resolve_emotion(self, character_default: Emotion | None = None,

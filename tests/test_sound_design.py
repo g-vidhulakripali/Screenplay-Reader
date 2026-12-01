@@ -162,3 +162,31 @@ def test_expressiveness_scales_delivery():
 ])
 def test_narration_mood(text, emotion):
     assert infer_narration_emotion(text)[0] == emotion
+
+
+# ------------------------------------------- emotion from the surrounding action
+from screenplay_reader.screenplay_parser.segmenter import action_context  # noqa: E402
+
+
+@pytest.mark.parametrize("action,speaker,expected", [
+    ("Antonio slams his fist on the table.", "ANTONIO RICARDO", Emotion.ANGRY),
+    ("Sarah lowers the manifest and glares at Justin.", "SARAH LINZEL", Emotion.ANGRY),
+    ("David shakes his head slowly.", "DAVID ZELLY", Emotion.SUSPENSEFUL),
+    ("Below, Earth EXPLODES in fire and lava.", "SHIRLEY THE DRAGON QUEEN", Emotion.EXCITED),
+    ("She answers nervously.", "MAYA", Emotion.FEARFUL),  # -ly adverb, mood carried
+    ("Justin SCREAMS.", "SHIRLEY THE DRAGON QUEEN", None),  # another character's moment
+    ("Sarah sits down at the desk.", "SARAH LINZEL", None),  # nothing emotional
+])
+def test_emotion_from_preceding_action(action, speaker, expected):
+    names = {"JUSTIN", "JUSTIN ADAMS", "ADAMS", "SARAH", "SARAH LINZEL", "DAVID", "MAYA"}
+    got = action_context(action, speaker, names)
+    assert (got[0] if got else None) == expected
+
+
+def test_new_direction_words():
+    from screenplay_reader.emotion_engine import emotion_from_direction
+    assert emotion_from_direction("(quieter)") == Emotion.CALM
+    assert emotion_from_direction("(louder)") == Emotion.SHOUTING
+    assert emotion_from_direction("(pleading)") == Emotion.FEARFUL
+    assert emotion_from_direction("(tired)") == Emotion.SAD
+    assert emotion_from_direction("(surprised)") == Emotion.EXCITED

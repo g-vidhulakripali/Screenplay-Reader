@@ -21,7 +21,9 @@ import time
 import numpy as np
 
 from .base import (EngineCapabilities, EngineError, EngineUnavailable, SpeechEngine,
-                   SynthesisParams, SynthesisResult, VoiceInfo)
+                   SynthesisParams, SynthesisResult, VoiceInfo, assign_ages)
+
+_KNOWN_PITCH = {"Zira": 178.0, "David": 100.0}  # measured median pitch (Hz)
 
 log = logging.getLogger(__name__)
 
@@ -97,7 +99,10 @@ class SapiEngine(SpeechEngine):
                 gender = gender if gender in ("male", "female") else "neutral"
                 name = desc.split(" - ")[0].replace("Microsoft ", "").replace(" Desktop", "")
                 lang = "en-GB" if "United Kingdom" in desc else ("en-US" if "English" in desc else "other")
-                out.append(VoiceInfo(tok.Id, name, gender, lang, self.id, desc))
+                out.append(VoiceInfo(tok.Id, name, gender, lang, self.id, desc,
+                                     pitch_hz=_KNOWN_PITCH.get(name, 0.0)))
+            aged = {v.id: v for v in assign_ages(out)}
+            out = [aged[v.id] for v in out]
             self._voices = out
             return out
 

@@ -4,6 +4,8 @@ play -> sentence + word highlighting -> pause/resume/replay -> engine switch
 import os
 import socket
 
+from PySide6.QtWidgets import QPushButton
+
 import pytest
 
 from screenplay_reader.app.controller import State
@@ -27,7 +29,7 @@ def no_network(monkeypatch):
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError(f"Network: {a}")))
 
 
-def _make_window(engine_id, tmp_path):
+def _make_window(engine_id, tmp_path, show_cast=False):
     from screenplay_reader.speech_engine.registry import EngineRegistry
     from screenplay_reader.speech_engine.service import GenerationService
     from screenplay_reader.storage import AppSettings, AudioCache, Database
@@ -37,6 +39,7 @@ def _make_window(engine_id, tmp_path):
     settings.engine_id = engine_id
     settings.sentence_gap_ms = 0
     settings.volume = 0.05
+    settings.show_cast_on_open = show_cast
     reg = EngineRegistry()
     if not reg.get(engine_id).availability()[0]:
         pytest.skip(reg.get(engine_id).availability()[1])
@@ -166,6 +169,118 @@ def test_rapid_navigation_does_not_freeze(qapp, tmp_path, sample_pdf):
         assert wait_until(qapp, lambda: ctl.index > target, 60), "keeps reading afterwards"
     finally:
         _close(win, db, svc)
+
+
+def test_cast_screen_and_fixed_reader_cast(qapp, tmp_path, sample_pdf):
+    """Cast & Voices opens first; voices chosen there show up everywhere
+    and the Reader's cast list stays fixed while reading."""
+    win, db, svc, settings = _make_window("sapi", tmp_path, show_cast=True)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win._cast_dialog is not None, 30)
+        dlg = win._cast_dialog
+        table = dlg.table
+        assert table.names[0] == NARRATOR and set(table.names[1:]) == EXPECTED_CHARACTERS
+        # pick a different voice for MAYA in the dialog: pending + sample, not yet applied
+        row = table.names.index("MAYA")
+        combo = table.cellWidget(row, table._col["Voice"])
+        current = combo.currentData()
+        tried = []
+        table.voice_tried.connect(lambda n, v: tried.append((n, v)))
+        target = next(combo.itemData(i) for i in range(combo.count())
+                      if combo.itemData(i) and combo.itemData(i) != current)
+        combo.setCurrentIndex(combo.findData(target))
+        assert tried[-1] == ("MAYA", target)  # sample requested immediately
+        assert win.characters.voice_for("MAYA", win.engine) == current  # not applied yet
+        assert table.pending == {"MAYA": target} and dlg.changes.isVisibleTo(dlg)
+        assert "●" in table.item(row, 0).text()  # row marked as changed
+        table.reset()  # Reset -> back to the saved voice
+        assert combo.currentData() == current and not table.pending
+        combo.setCurrentIndex(combo.findData(target))
+        table.save()  # Save -> applied everywhere
+        assert win.characters.voice_for("MAYA", win.engine) == target
+        assert table.cellWidget(row, table._col["Voice"]) is combo  # not rebuilt under the user
+        rc = win.reader.cast
+        assert rc.cellWidget(rc.names.index("MAYA"), rc._col["Voice"]).currentData() == target
+        # the mouse wheel over an unfocused voice list scrolls, it never changes the voice
+        from PySide6.QtCore import QPoint, QPointF, Qt as _Qt
+        from PySide6.QtGui import QWheelEvent
+        before = combo.currentIndex()
+        ev = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, -120),
+                         _Qt.NoButton, _Qt.NoModifier, _Qt.NoScrollPhase, False)
+        combo.wheelEvent(ev)
+        assert combo.currentIndex() == before and not table.pending
+        # start reading from the dialog
+        reader_combo = rc.cellWidget(0, rc._col["Voice"])
+        dlg.findChild(type(dlg.show_again))  # dialog still alive
+        next(b for b in dlg.findChildren(QPushButton) if b.text() == "Start reading").click()
+        assert wait_until(qapp, lambda: win._cast_dialog is None and win.controller.state == State.PLAYING, 60)
+        # cast list stays the same widgets while sentences change; speaker highlighted
+        speakers = set()
+        for _ in range(6):
+            win.controller.next()
+            wait_until(qapp, lambda: False, 0.1)
+            seg = win.controller.current_segment
+            speakers.add(seg.speaker)
+            it = rc.item(rc.names.index(seg.speaker), 0)
+            assert it.font().bold()
+        assert rc.cellWidget(0, rc._col["Voice"]) is reader_combo
+        assert rc.rowCount() == 5
+    finally:
+        _close(win, db, svc)
+    win, db, svc, _ = _make_window("sapi", tmp_path, show_cast=True)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        assert win.characters.voice_for("MAYA", win.engine) == target  # saved with the screenplay
+    finally:
+        _close(win, db, svc)
+
+
+def test_bottom_play_button_and_panel_toggle(qapp, tmp_path, sample_pdf):
+    win, db, svc, settings = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        win.transport.play_btn.click()  # play lives in the bottom bar
+        assert wait_until(qapp, lambda: win.controller.state == State.PLAYING, 60)
+        assert win.transport.play_btn.text() == "Pause"
+        w_before = win.pdf_view.width()
+        win.transport.panel_btn.click()  # hide the right panel
+        wait_until(qapp, lambda: False, 0.2)
+        assert not win._right.isVisible() and not settings.show_side_panel
+        assert win.pdf_view.width() > w_before  # PDF takes the space
+        assert win.transport.isVisible()  # controls still reachable
+        win.act_panel.trigger()  # Ctrl+B brings it back
+        assert win._right.isVisible() and win.transport.panel_btn.isChecked()
+    finally:
+        _close(win, db, svc)
+
+
+def test_voice_lists_sorted_younger_to_older():
+    from screenplay_reader.speech_engine.base import AGE_ORDER, VoiceInfo, assign_ages
+    from screenplay_reader.ui.cast_table import sorted_by_age
+    vs = [VoiceInfo(f"v{i}", f"V{i}", "male", pitch_hz=p) for i, p in enumerate([120, 170, 95, 140, 150, 110])]
+    aged = assign_ages(vs, {"v1": "older"})  # a high but elderly voice
+    order = [v.id for v in sorted_by_age(aged)]
+    assert order[-1] == "v1" and order[0] == "v4"  # highest normal pitch first, override last
+    ranks = [AGE_ORDER[v.age] for v in sorted_by_age(aged)]
+    assert ranks == sorted(ranks)
+
+
+def test_background_beds_off_by_default_and_migrated(tmp_path):
+    from screenplay_reader.storage import AppSettings, Database
+    assert not AppSettings().ambience_enabled and not AppSettings().music_enabled
+    db = Database(tmp_path / "old.sqlite3")
+    db.set_setting("app_settings", {"ambience_enabled": True, "music_enabled": True,
+                                    "ambience_volume": 0.35, "sfx_enabled": True})
+    s = AppSettings.load(db)  # settings saved by the previous version
+    assert not s.ambience_enabled and not s.music_enabled and s.sfx_enabled
+    assert s.ambience_volume < 0.2
+    s.ambience_enabled = True
+    s.save(db)
+    assert AppSettings.load(db).ambience_enabled  # a later opt-in is respected
+    db.close()
 
 
 def test_sentence_emotion_menu(qapp, tmp_path, sample_pdf):

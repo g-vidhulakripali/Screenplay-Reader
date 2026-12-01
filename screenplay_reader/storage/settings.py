@@ -21,10 +21,14 @@ class AppSettings:
     # --- sound design (all generated locally) ---
     sfx_enabled: bool = True
     sfx_volume: float = 0.8
-    ambience_enabled: bool = True
-    ambience_volume: float = 0.35
-    music_enabled: bool = True
-    music_volume: float = 0.25
+    # Background beds are opt-in: under speech they make the reading harder to follow.
+    ambience_enabled: bool = False
+    ambience_volume: float = 0.12
+    music_enabled: bool = False
+    music_volume: float = 0.08
+    show_cast_on_open: bool = True  # Cast & Voices screen before reading
+    show_side_panel: bool = True
+    settings_version: int = 2
     word_highlight: bool = True
     follow_playback: bool = True
     lookahead: int = 3
@@ -51,6 +55,11 @@ class AppSettings:
                     setattr(s, f.name, type(getattr(s, f.name))(data[f.name]))
                 except (TypeError, ValueError):
                     pass
+        if data and int(data.get("settings_version", 1)) < 2:
+            # v2: background ambience/score turned off and quieter (they masked the voices)
+            s.ambience_enabled = s.music_enabled = False
+            s.ambience_volume, s.music_volume = 0.12, 0.08
+            s.settings_version = 2
         return s
 
     def save(self, db: Database) -> None:

@@ -21,6 +21,29 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
+AGE_ORDER = {"younger": 0, "adult": 1, "mature": 2, "older": 3, "": 1}
+
+
+def assign_ages(voices: list["VoiceInfo"], overrides: dict[str, str] | None = None) -> list["VoiceInfo"]:
+    """Estimate a perceived-age band per voice from measured pitch, per
+    presentation group: the higher third sounds younger, the lower third
+    mature. ``overrides`` fixes voices whose pitch misleads (e.g. an elderly
+    but high, jolly voice). Returns voices sorted younger -> older in each group."""
+    from dataclasses import replace
+    overrides = overrides or {}
+    out = []
+    for gender in ("female", "male", "neutral"):
+        group = sorted((v for v in voices if v.gender == gender), key=lambda v: -v.pitch_hz)
+        n = len(group)
+        for rank, v in enumerate(group):
+            band = "adult" if n < 3 else ("younger" if rank < n / 3 else
+                                          "adult" if rank < 2 * n / 3 else "mature")
+            out.append(replace(v, age=overrides.get(v.id, band)))
+    out.sort(key=lambda v: (("female", "male", "neutral").index(v.gender) if v.gender in
+                            ("female", "male", "neutral") else 3, AGE_ORDER.get(v.age, 1), -v.pitch_hz))
+    return out
+
+
 class EngineError(Exception):
     """Synthesis or model-loading failure with a user-presentable message."""
 
@@ -37,6 +60,16 @@ class VoiceInfo:
     language: str = "en-US"
     engine_id: str = ""
     description: str = ""
+    pitch_hz: float = 0.0  # measured median pitch of the voice
+    age: str = ""  # estimated perceived age: 'younger' | 'adult' | 'mature' | 'older'
+    intonation_st: float = 0.0  # measured pitch movement (semitones s.d.) - how animated it sounds
+
+    @property
+    def liveliness(self) -> str:
+        if not self.intonation_st:
+            return ""
+        return "lively" if self.intonation_st >= 4.5 else (
+            "expressive" if self.intonation_st >= 3.6 else "calm")
 
     @property
     def label(self) -> str:

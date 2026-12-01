@@ -111,9 +111,9 @@ class SettingsPanel(QWidget):
         for label, en_attr, vol_attr, tip in (
                 ("Sound effects", "sfx_enabled", "sfx_volume",
                  "BOOM, KNOCK, THUNDER... in action lines play at the moment the word is spoken."),
-                ("Scene ambience", "ambience_enabled", "ambience_volume",
+                ("Background ambience (rain, sea…)", "ambience_enabled", "ambience_volume",
                  "Rain, sea, wind, city... chosen from each scene's heading and action."),
-                ("Mood score", "music_enabled", "music_volume",
+                ("Background mood music", "music_enabled", "music_volume",
                  "A quiet tonal bed (tension, sad, warm, action) following the scene's emotions.")):
             cb = QCheckBox(label)
             cb.setToolTip(tip)

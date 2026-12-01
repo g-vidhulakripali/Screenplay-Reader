@@ -209,11 +209,57 @@ def _silence_inline_parentheticals(words: list[SpokenWord]) -> str | None:
     return last
 
 
+_NAME_SKIP = {"DR", "DR.", "MR", "MR.", "MRS", "MRS.", "MS", "MS.", "THE", "OLD", "YOUNG", "MISS"}
+
+
+def action_context(action_text: str, speaker: str,
+                   names: set[str] | None = None) -> tuple[Emotion, str] | None:
+    """Emotion for a speech from the action line just before it, when that
+    line is about the speaker: "Antonio slams his fist on the table." makes
+    ANTONIO's next lines angry. Uses the action vocabulary and -ly adverbs
+    ("he says nervously"); sentences about someone else are ignored."""
+    if not action_text or not speaker:
+        return None
+    tokens = [t for t in re.split(r"\s+", speaker) if t.upper() not in _NAME_SKIP and len(t) >= 3]
+    if not tokens:
+        return None
+    sentences = re.split(r"(?<=[.!?])\s+", action_text)
+    for sent in reversed(sentences):  # the sentence nearest to the speech first
+        if not any(re.search(r"\b" + re.escape(t) + r"\b", sent, re.IGNORECASE) for t in tokens):
+            continue
+        emo, _conf = infer_narration_emotion(sent)
+        if emo == Emotion.NEUTRAL:
+            adverbs = " ".join(w for w in re.findall(r"[A-Za-z]+ly\b", sent))
+            emo = emotion_from_direction(adverbs) or Emotion.NEUTRAL
+        if emo != Emotion.NEUTRAL:
+            return emo, sent.strip()
+    # Otherwise carry the atmosphere of the moment just before the speech
+    # ("Earth EXPLODES in fire." -> the next line is spoken intensely).
+    others = {n for n in (names or set()) if len(n) >= 3 and n not in _NAME_SKIP
+              and n.upper() not in {t.upper() for t in tokens}}
+    for sent in reversed(sentences[-2:]):
+        if any(re.search(r"\b" + re.escape(n) + r"\b", sent, re.IGNORECASE) for n in others):
+            continue  # that moment belongs to another character ("Justin SCREAMS.")
+        emo, _conf = infer_narration_emotion(sent)
+        if emo == Emotion.NEUTRAL:
+            adverbs = " ".join(re.findall(r"[A-Za-z]+ly\b", sent))
+            emo = emotion_from_direction(adverbs) or Emotion.NEUTRAL
+        if emo in _CARRIED_MOODS:
+            return emo, sent.strip()
+    return None
+
+
+_CARRIED_MOODS = {Emotion.SUSPENSEFUL, Emotion.FEARFUL, Emotion.EXCITED, Emotion.SAD, Emotion.ANGRY}
+
+
 def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) -> list[Segment]:
     segments: list[Segment] = []
     carry: dict | None = None  # unfinished sentence waiting for the next page
     speech_emotion: Emotion | None = None
     speech_direction = ""
+    last_action = ""  # most recent action text in this scene
+    speech_context: tuple[Emotion, str] | None = None  # emotion implied by that action
+    speeches_since_action = 0
 
     def emit(kind: str, speaker: str, sentence: list[SpokenWord], block: Block, n: int,
              explicit: Emotion | None = None, direction: str = "") -> None:
@@ -225,7 +271,10 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
         if options.infer_emotions and explicit is None and kind in ("dialogue", "narration"):
             infer = infer_emotion if kind == "dialogue" else infer_narration_emotion
             emo, conf = infer(seg.speak_text)
-            if emo != Emotion.NEUTRAL and conf > 0:
+            if kind == "dialogue" and speech_context is not None and conf < 0.45:
+                # what the action says about the speaker beats a weak guess from the words
+                seg.inferred_emotion, seg.inferred_note = speech_context[0], speech_context[1]
+            elif emo != Emotion.NEUTRAL and conf > 0:
                 seg.inferred_emotion = emo
         segments.append(seg)
 
@@ -251,6 +300,10 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
                 emo = emotion_from_direction(ext) or emo
             speech_emotion = emo
             speech_direction = exts if emo else ""
+            speeches_since_action += 1
+            if speeches_since_action > 3:  # the moment has passed
+                last_action = ""
+            speech_context = action_context(last_action, block.character or "", names)
             # Same speaker continuing after a page break keeps the carry.
             if carry and not (carry["kind"] == "dialogue" and carry["speaker"] == block.character
                               and block.page > carry["block"].page):
@@ -273,6 +326,7 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
         if bt == BlockType.SCENE_HEADING:
             flush_carry()
             speech_emotion = None
+            last_action, speech_context = "", None
             if options.read_scene_headings:
                 says = scene_heading_says(block.words, options.read_scene_prefix)
                 emit("scene", NARRATOR, [SpokenWord(w, s) for w, s in zip(block.words, says)], block, 0)
@@ -290,6 +344,8 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
                 speech_emotion, speech_direction = inline_emo, inline
         else:
             speech_emotion = None
+            last_action = block.text
+            speeches_since_action = 0
         explicit = speech_emotion if kind == "dialogue" else None
         direction = speech_direction if explicit else ""
 
