@@ -61,8 +61,13 @@ def test_scene_headings(script):
     assert [s.heading for s in script.scenes] == ["INT. LIGHTHOUSE - NIGHT",
                                                   "EXT. LIGHTHOUSE GALLERY - CONTINUOUS"]
     scene_segs = [s for s in script.segments if s.kind == "scene"]
-    assert [s.speak_text for s in scene_segs] == ["Interior. Lighthouse. Night.",
-                                                  "Exterior. Lighthouse Gallery. Continuous."]
+    # INT./EXT. are silent by default; location and time are read
+    assert [s.speak_text for s in scene_segs] == ["Lighthouse. Night.",
+                                                  "Lighthouse Gallery. Continuous."]
+    assert not any(sw.say for s in scene_segs for sw in s.words if sw.word.text in ("INT.", "EXT."))
+    with_prefix = ScreenplayParser(ParseOptions(read_scene_prefix=True)).parse_pages(_pages(script))
+    assert [s.speak_text for s in with_prefix.segments if s.kind == "scene"] == [
+        "Interior. Lighthouse. Night.", "Exterior. Lighthouse Gallery. Continuous."]
     no_headings = ScreenplayParser(ParseOptions(read_scene_headings=False)).parse_pages(
         _pages(script))
     assert not [s for s in no_headings.segments if s.kind == "scene"]

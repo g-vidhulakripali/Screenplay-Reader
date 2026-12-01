@@ -31,7 +31,7 @@
 | `character_manager/` | Per-character voice profiles, one voice per engine; automatic distinct assignment; rename and merge | parsing rules |
 | `speech_engine/` | `SpeechEngine` interface, adapters (Kokoro, SAPI), registry, background `GenerationService`, post-processing | screenplay structure |
 | `synchronisation/` | Build request text with per-word character ranges; align engine timings to words; interpolate and flag estimated words | engines' internals |
-| `audio_player/` | Play, pause, resume, stop and seek one WAV through Qt Multimedia | everything else |
+| `audio_player/` | Play, pause, resume, stop and seek one WAV by streaming raw PCM to the sound device (`QAudioSink`). `QMediaPlayer` is avoided because its FFmpeg backend can deadlock in `stop()` on Windows during quick Next/Previous presses | everything else |
 | `storage/` | SQLite (settings, per-document state, cache index) and the content-addressed WAV cache | — |
 | `app/` | Entry point, paths, `ReadingController` (playback state machine) | widgets |
 | `ui/` | Widgets only. All decisions are delegated to the controller, parser and managers | — |
@@ -59,7 +59,7 @@ The parser never imports the speech engine, and the audio player has no screenpl
    - Sentences are split with abbreviation and ellipsis handling. Sentences longer than 40 words are cut at clause punctuation.
    - Dialogue and action that are interrupted by a page break (`(MORE)` / `(CONT'D)`) are joined back into one sentence, so a single sentence can span two pages.
    - Camera *moves* (`CAMERA PANS …`, `PAN TO …`) drop the whole sentence. Shot *prefixes* (`CLOSE ON the lantern.`) silence only the prefix.
-   - Spoken forms are adjusted: all-caps names become title case, acronyms are kept, dashes become pauses, `INT.` is read as "Interior.", and inline `(beat)` is silent.
+   - Spoken forms are adjusted: all-caps names become title case, acronyms are kept, dashes become pauses, scene-heading prefixes (`INT.`, `EXT.`, `I/E`…) and scene numbers are silent unless *Also say INT. / EXT.* is enabled, and inline `(beat)` is silent.
 8. **Audio generation.** See the next section.
 9. **Playback and synchronisation.** See the section after that.
 

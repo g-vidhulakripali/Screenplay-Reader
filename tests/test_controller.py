@@ -212,6 +212,18 @@ def test_generation_failure_is_reported_not_crashing(qapp, db, tmp_path, script)
     svc.shutdown()
 
 
+def test_narrator_default_emotion_applies_to_action(env):
+    from screenplay_reader.emotion_engine import Emotion
+    ctl, cm = env["ctl"], env["cm"]
+    seg = next(i for i, s in enumerate(env["script"].segments) if s.speaker == NARRATOR)
+    assert ctl.resolve_emotion(env["script"].segments[seg])[0] == Emotion.NEUTRAL
+    cm.profile(NARRATOR).default_emotion = Emotion.SUSPENSEFUL.value
+    emo, src = ctl.resolve_emotion(env["script"].segments[seg])
+    assert emo == Emotion.SUSPENSEFUL and src.value == "character default"
+    job = ctl.build_job(seg, 0)
+    assert job.speed < 1.0 and job.gain < 1.0 and job.says[-1].endswith("...")
+
+
 def test_narrator_has_own_voice(env):
     cm, fa = env["cm"], env["fa"]
     narr = cm.voice_for(NARRATOR, fa)

@@ -11,6 +11,7 @@ class AppSettings:
     engine_id: str = "kokoro"
     device: str = "auto"  # 'auto' | 'cpu' | 'cuda'
     read_scene_headings: bool = True
+    read_scene_prefix: bool = False  # INT./EXT. are skipped by default
     read_parentheticals: bool = False
     read_title_page: bool = False
     infer_emotions: bool = True

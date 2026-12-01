@@ -43,23 +43,27 @@ def speakable(text: str, names: set[str]) -> str:
     return t
 
 
-def scene_heading_says(words: list[Word]) -> list[str]:
+_PREFIX_SAYS = {"INT./EXT": "Interior, exterior.", "INT/EXT": "Interior, exterior.",
+                "I/E": "Interior, exterior.", "EXT./INT": "Exterior, interior.",
+                "EXT/INT": "Exterior, interior.", "INT": "Interior.", "EXT": "Exterior.",
+                "EST": "Establishing.", "INTERIOR": "Interior.", "EXTERIOR": "Exterior."}
+
+
+def scene_heading_says(words: list[Word], read_prefix: bool = False) -> list[str]:
+    """Spoken forms for a scene heading. The INT./EXT. prefix is silent unless
+    ``read_prefix``; location and time of day are always read."""
     says: list[str] = []
     n = len(words)
+    in_prefix = True
     for i, w in enumerate(words):
         t = w.text.translate(_QUOTE_MAP)
         up = t.upper().rstrip(".:")
         if (i == 0 or i == n - 1) and re.fullmatch(r"\d+[A-Z]{0,2}\.?", t):
             says.append("")  # production scene number
-        elif up in {"INT./EXT", "INT/EXT", "I/E", "EXT./INT", "EXT/INT"}:
-            says.append("Interior, exterior.")
-        elif up == "INT":
-            says.append("Interior.")
-        elif up == "EXT":
-            says.append("Exterior.")
-        elif up == "EST":
-            says.append("Establishing.")
+        elif in_prefix and (up in _PREFIX_SAYS or up in {"/", ""}):
+            says.append(_PREFIX_SAYS.get(up, "") if read_prefix else "")
         elif t in _DASHES:
+            in_prefix = False
             says.append("")
             for j in range(len(says) - 2, -1, -1):
                 if says[j]:
@@ -67,6 +71,7 @@ def scene_heading_says(words: list[Word]) -> list[str]:
                         says[j] += "."
                     break
         else:
+            in_prefix = False
             says.append(t.capitalize() if t.isupper() else t)
     for j in range(len(says) - 1, -1, -1):
         if says[j]:
@@ -244,7 +249,7 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
             flush_carry()
             speech_emotion = None
             if options.read_scene_headings:
-                says = scene_heading_says(block.words)
+                says = scene_heading_says(block.words, options.read_scene_prefix)
                 emit("scene", NARRATOR, [SpokenWord(w, s) for w, s in zip(block.words, says)], block, 0)
             continue
 

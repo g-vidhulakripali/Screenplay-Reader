@@ -143,6 +143,64 @@ def test_click_on_pdf_jumps_to_sentence(qapp, tmp_path, sample_pdf):
         _close(win, db, svc)
 
 
+def test_rapid_navigation_does_not_freeze(qapp, tmp_path, sample_pdf):
+    """Pressing Next/Previous quickly during real playback used to deadlock
+    QMediaPlayer.stop(); the QAudioSink player must stay responsive."""
+    import time
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        ctl = win.controller
+        ctl.play()
+        assert wait_until(qapp, lambda: ctl.state == State.PLAYING, 60)
+        t0 = time.time()
+        for k in range(30):
+            (ctl.next if k % 3 else ctl.previous)()
+            wait_until(qapp, lambda: False, 0.05)
+            ctl.pause() if k % 7 == 0 else None
+            ctl.play() if k % 7 == 0 else None
+        assert time.time() - t0 < 20, "UI thread blocked"
+        target = ctl.index
+        assert wait_until(qapp, lambda: ctl.state == State.PLAYING and ctl.index == target, 60)
+        assert wait_until(qapp, lambda: ctl.index > target, 60), "keeps reading afterwards"
+    finally:
+        _close(win, db, svc)
+
+
+def test_sentence_emotion_menu(qapp, tmp_path, sample_pdf):
+    """Pick every emotion from the Reader's menu exactly as a click does."""
+    from screenplay_reader.emotion_engine import Emotion
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        combo = win.reader.emotion
+        seg = win.controller.current_segment
+        for emo in Emotion:
+            combo.setCurrentIndex(combo.findText(emo.label))
+            combo.activated.emit(combo.currentIndex())
+            assert seg.user_emotion == emo
+            assert win.overrides.segment_emotions[seg.key] == emo.value
+            assert win.controller.resolve_emotion(seg) == (emo, seg.resolve_emotion()[1])
+        combo.setCurrentIndex(0)  # "Automatic"
+        combo.activated.emit(0)
+        assert seg.user_emotion is None and seg.key not in win.overrides.segment_emotions
+        combo.setCurrentIndex(combo.findText("Suspenseful"))
+        combo.activated.emit(combo.currentIndex())
+    finally:
+        _close(win, db, svc)
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        seg = win.script.segments[win.controller.index]
+        assert seg.user_emotion == Emotion.SUSPENSEFUL  # saved with the screenplay
+        assert win.reader.emotion.currentText() == "Suspenseful"
+    finally:
+        _close(win, db, svc)
+
+
 def test_inspector_correction_persists(qapp, tmp_path, sample_pdf):
     win, db, svc, _ = _make_window("sapi", tmp_path)
     try:

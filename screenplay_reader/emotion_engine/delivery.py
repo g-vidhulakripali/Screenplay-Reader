@@ -54,6 +54,9 @@ DELIVERY: dict[Emotion, DeliveryStyle] = {
                                          "shouted voice quality."),
     Emotion.CALM: DeliveryStyle(speed=0.93, pitch=0.99, gain=0.92,
                                 note="Slower and softer."),
+    Emotion.SUSPENSEFUL: DeliveryStyle(speed=0.86, pitch=0.96, gain=0.75, final_punctuation="...",
+                                       note="Slower, lower and quieter, trailing off at the end "
+                                            "of the sentence. No breathy or tense voice quality."),
     Emotion.SARCASTIC: DeliveryStyle(speed=0.94, pitch=0.98, gain=1.0, support="unsupported",
                                      note="No engine here can express sarcasm; delivery is only "
                                           "slightly slower and flatter."),
@@ -66,7 +69,7 @@ def delivery_for(emotion: Emotion | None) -> DeliveryStyle:
 
 def apply_final_punctuation(says: list[str], style: DeliveryStyle) -> list[str]:
     """Return a copy of the per-word spoken strings with the sentence-final
-    punctuation adjusted for the delivery style (only '.' -> '!')."""
+    punctuation adjusted for the delivery style (a final '.' becomes '!' or '...')."""
     if not style.final_punctuation:
         return list(says)
     out = list(says)

@@ -112,7 +112,7 @@ class ReaderPanel(QWidget):
         self.emotion = QComboBox()
         self.emotion.addItem("Automatic", None)
         for e in Emotion:
-            self.emotion.addItem(e.label, e)
+            self.emotion.addItem(e.label, e.value)  # Qt returns plain strings; convert on emit
         self.emotion.setToolTip("Override the delivery for the current sentence.")
         grid.addWidget(self.speaker_voice_title, 2, 0)
         grid.addWidget(self.speaker_voice, 2, 1, 1, 2)
@@ -131,8 +131,13 @@ class ReaderPanel(QWidget):
             lambda _i: self._suppress or self.speaker_voice_changed.emit(self.speaker_voice.currentData()))
         self.narrator_voice.activated.connect(
             lambda _i: self._suppress or self.narrator_voice_changed.emit(self.narrator_voice.currentData()))
-        self.emotion.activated.connect(
-            lambda _i: self._suppress or self.emotion_override.emit(self.emotion.currentData()))
+        self.emotion.activated.connect(self._on_emotion)
+
+    def _on_emotion(self, _index: int) -> None:
+        if self._suppress:
+            return
+        data = self.emotion.currentData()
+        self.emotion_override.emit(Emotion(data) if data else None)
 
     def _on_volume(self, v: int) -> None:
         self.volume_val.setText(f"{v}%")
@@ -167,7 +172,8 @@ class ReaderPanel(QWidget):
 
     def set_emotion_choice(self, user_emotion: Emotion | None) -> None:
         self._suppress = True
-        self.emotion.setCurrentIndex(max(0, self.emotion.findData(user_emotion)) if user_emotion else 0)
+        idx = self.emotion.findData(Emotion(user_emotion).value) if user_emotion else 0
+        self.emotion.setCurrentIndex(max(0, idx))
         self._suppress = False
 
     def show_segment(self, kind: str, speaker: str, voice: str, emotion: Emotion, source: str,

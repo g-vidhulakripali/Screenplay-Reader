@@ -127,6 +127,13 @@ class KokoroEngine(SpeechEngine):
                 raise EngineUnavailable(why)
             os.environ.setdefault("HF_HUB_OFFLINE", "1")
             os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+            # Kokoro's loguru setup logs to sys.stderr at import time; without a
+            # console (pythonw.exe) that is None and the import fails.
+            import sys
+            if sys.stderr is None:
+                sys.stderr = open(os.devnull, "w", encoding="utf-8")
+            if sys.stdout is None:
+                sys.stdout = sys.stderr
             try:
                 import torch
                 from kokoro import KModel

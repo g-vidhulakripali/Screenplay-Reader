@@ -19,11 +19,13 @@ The sources below are listed in priority order. The Reader tab shows which one w
 |---|---|---|
 | 1 | **User override** for one sentence (Reader → *Sentence emotion*) | saved per screenplay |
 | 2 | **Explicit screenplay instruction** | `JOHN (ANGRILY)`, `(whispering)`, inline `(beat, sadly)` |
-| 3 | **Character default emotion** (Characters tab) | a character who is always calm |
+| 3 | **Character default emotion** (Characters tab), including the **Narrator** | a calm character; a suspenseful narrator for a thriller |
 | 4 | **Rule-based inference** (optional, Settings) | `"GET OUT!"` → shouting; `"I'm so sorry"` → sad |
 | 5 | Neutral | |
 
 Inference is a small lexicon plus punctuation and capitalisation rules. It uses no model and no network. It is conservative: confidence is capped at 0.6, and it returns *neutral* unless there is a clear cue. Technical extensions such as `(V.O.)`, `(O.S.)` and `(CONT'D)` are never treated as emotions.
+
+Suspense is recognised from directions such as `(tense)`, `(low, menacing)`, `(warily)`, `(ominous)` or `(hesitant)`. It is inferred from lines like "Don't move" or "Did you hear that?", and weakly from a line that trails off with "...".
 
 ## How each emotion is rendered
 
@@ -40,6 +42,7 @@ These parameters are defined in `screenplay_reader/emotion_engine/delivery.py`:
 | whispering | 0.92 | 1.00 | 0.45 | – | approximate (quiet speech, **not** a real whisper) |
 | shouting | 1.00 | 1.06 | 1.35 | `!` | approximate (louder and higher, **not** a shouted voice quality) |
 | calm | 0.93 | 0.99 | 0.92 | – | approximate |
+| suspenseful | 0.86 | 0.96 | 0.75 | `...` | approximate (slower, lower, quieter, trailing off; no tense or breathy voice quality) |
 | sarcastic | 0.94 | 0.98 | 1.00 | – | **unsupported**: no engine here can convey sarcasm |
 
 Each parameter is applied as follows:
@@ -67,6 +70,7 @@ These numbers were produced by `python scripts/measure_expressiveness.py` on the
 | shouting | 2.57 | -0% | -24.6 | +2.6 dB | 199 | +4% | 77 |
 | calm | 2.78 | +8% | -28.2 | -1.0 dB | 186 | -3% | 85 |
 | sarcastic | 2.78 | +8% | -27.4 | -0.1 dB | 185 | -4% | 73 |
+| suspenseful | 3.05 | +18% | -29.8 | -2.6 dB | 182 | -5% | 74 |
 
 ### Windows SAPI, voice Microsoft David
 
@@ -82,6 +86,7 @@ These numbers were produced by `python scripts/measure_expressiveness.py` on the
 | shouting | 3.03 | -0% | -24.5 | +2.5 dB | 99 | +4% | 48 |
 | calm | 3.32 | +9% | -27.8 | -0.8 dB | 95 | +1% | 46 |
 | sarcastic | 3.32 | +9% | -27.1 | -0.1 dB | 95 | +1% | 46 |
+| suspenseful | 3.32 | +9% | -29.7 | -2.7 dB | 93 | -2% | 44 |
 
 ### What the numbers show
 
@@ -89,6 +94,7 @@ These numbers were produced by `python scripts/measure_expressiveness.py` on the
 - **Intonation:** only Kokoro changes its pitch *contour*. Exclamation marks widened the F0 range from 89 to 125 Hz for *excited*. SAPI's contour stays essentially flat (44–49 Hz) whatever the emotion.
 - **Whispering** comes out about 7 dB quieter and slightly slower. It is still voiced speech, not breathy, unvoiced whispering.
 - **Shouting** is about 2.5 dB louder and slightly higher. It does not have the strained voice quality of real shouting.
+- **Suspense** is the slowest and one of the quietest deliveries, and sentences trail off (`...`) instead of ending firmly. It does not add tension to the voice itself.
 - **Sarcasm** cannot be distinguished from a slightly slower neutral delivery.
 - **SAPI's rate steps are coarse.** Happy, excited and fearful all collapse to the same −13% duration.
 

@@ -7,6 +7,26 @@ import sys
 import traceback
 from logging.handlers import RotatingFileHandler
 
+
+def _ensure_std_streams() -> None:
+    """Under pythonw.exe (run.bat) sys.stdout/sys.stderr are None. Libraries
+    such as Kokoro (loguru) fail on import when they try to log to them, so
+    route both streams to a console log file in the data directory."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    from .paths import data_dir
+    try:
+        stream = open(data_dir() / "console.log", "a", encoding="utf-8", buffering=1)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = stream
+    if sys.stderr is None:
+        sys.stderr = stream
+
+
+_ensure_std_streams()
+
 # Never let model libraries reach for the network during normal operation.
 os.environ.setdefault("HF_HUB_OFFLINE", "1")
 os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
@@ -65,6 +85,13 @@ def main(argv: list[str] | None = None) -> int:
     from ..ui.theme import apply_theme
     from .paths import assets_dir, cache_dir, database_path
 
+    if sys.platform == "win32":
+        # Own taskbar identity, so Windows shows our icon instead of Python's.
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ScreenplayReader.App")
+        except Exception:
+            pass
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(argv)
     app.setApplicationName(APP_NAME)

@@ -47,15 +47,20 @@ class SettingsPanel(QWidget):
         # --- reading rules ------------------------------------------------------
         g = QGroupBox("What is read aloud")
         v = QVBoxLayout(g)
-        self.read_headings = QCheckBox("Read scene headings (narrator)")
+        self.read_headings = QCheckBox("Read scene headings (location and time, narrator)")
+        self.read_prefix = QCheckBox("Also say INT. / EXT. (\"Interior\", \"Exterior\")")
+        self.read_prefix.setStyleSheet("margin-left: 22px;")
         self.read_parens = QCheckBox("Read parenthetical directions (narrator)")
         self.read_title = QCheckBox("Read title page")
         for cb, attr in ((self.read_headings, "read_scene_headings"),
+                         (self.read_prefix, "read_scene_prefix"),
                          (self.read_parens, "read_parentheticals"),
                          (self.read_title, "read_title_page")):
             cb.setChecked(getattr(settings, attr))
             cb.toggled.connect(lambda val, a=attr: self._set(a, val, self.reading_rules_changed))
             v.addWidget(cb)
+        self.read_prefix.setEnabled(settings.read_scene_headings)
+        self.read_headings.toggled.connect(self.read_prefix.setEnabled)
         note = QLabel("Never read: page numbers, headers/footers, (MORE)/(CONT'D), transitions "
                       "such as CUT TO:, and camera directions.", objectName="muted")
         note.setWordWrap(True)

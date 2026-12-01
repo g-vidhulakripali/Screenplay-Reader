@@ -435,6 +435,7 @@ class MainWindow(QMainWindow):
     def _options(self) -> ParseOptions:
         s = self.settings
         return ParseOptions(read_scene_headings=s.read_scene_headings,
+                            read_scene_prefix=s.read_scene_prefix,
                             read_parentheticals=s.read_parentheticals,
                             read_title_page=s.read_title_page, infer_emotions=s.infer_emotions)
 
@@ -645,10 +646,11 @@ class MainWindow(QMainWindow):
         self.controller.invalidate()
         self._refresh_character_views()
 
-    def _on_emotion_override(self, emotion: Emotion | None) -> None:
+    def _on_emotion_override(self, emotion: Emotion | str | None) -> None:
         seg = self.controller.current_segment
         if seg is None:
             return
+        emotion = Emotion(emotion) if emotion else None
         seg.user_emotion = emotion
         if emotion is None:
             self.overrides.segment_emotions.pop(seg.key, None)

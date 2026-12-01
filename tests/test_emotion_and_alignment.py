@@ -14,6 +14,8 @@ from screenplay_reader.synchronisation import (align_words, build_request_text, 
     ("(sarcastic)", Emotion.SARCASTIC), ("(dryly)", Emotion.SARCASTIC), ("(sadly)", Emotion.SAD),
     ("(tearful)", Emotion.SAD), ("(terrified)", Emotion.FEARFUL), ("(excited)", Emotion.EXCITED),
     ("(laughing)", Emotion.HAPPY), ("(calmly)", Emotion.CALM), ("(gently)", Emotion.CALM),
+    ("(tense)", Emotion.SUSPENSEFUL), ("(low, menacing)", Emotion.SUSPENSEFUL),
+    ("(warily)", Emotion.SUSPENSEFUL), ("(ominous)", Emotion.SUSPENSEFUL),
     ("(V.O.)", None), ("(O.S.)", None), ("(CONT'D)", None), ("(into phone)", None), ("(beat)", None),
 ])
 def test_direction_mapping(text, expected):
@@ -26,6 +28,9 @@ def test_inference_is_conservative():
     assert emo == Emotion.SHOUTING and conf <= 0.6
     emo, conf = infer_emotion("I'm so sorry, she's gone.")
     assert emo == Emotion.SAD and 0 < conf <= 0.6
+    assert infer_emotion("Don't move. Did you hear that?")[0] == Emotion.SUSPENSEFUL
+    assert infer_emotion("The door was open when I got here...")[0] == Emotion.SUSPENSEFUL
+    assert infer_emotion("Listen, I'm running late.")[0] == Emotion.NEUTRAL
 
 
 def test_delivery_is_documented_honestly():
@@ -41,6 +46,8 @@ def test_final_punctuation():
     assert apply_final_punctuation(says, DELIVERY[Emotion.SHOUTING]) == ["Get", "out", "now!", ""]
     assert apply_final_punctuation(says, DELIVERY[Emotion.SAD]) == says
     assert apply_final_punctuation(["Wait..."], DELIVERY[Emotion.ANGRY]) == ["Wait..."]
+    assert apply_final_punctuation(["The", "door", "opens."], DELIVERY[Emotion.SUSPENSEFUL]) == \
+        ["The", "door", "opens..."]
 
 
 def test_speakable_forms():

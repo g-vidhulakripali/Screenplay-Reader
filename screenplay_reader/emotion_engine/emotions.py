@@ -25,6 +25,7 @@ class Emotion(str, Enum):
     SHOUTING = "shouting"
     CALM = "calm"
     SARCASTIC = "sarcastic"
+    SUSPENSEFUL = "suspenseful"
 
     @property
     def label(self) -> str:
@@ -47,6 +48,10 @@ _DIRECTION_LEXICON: list[tuple[Emotion, tuple[str, ...]]] = [
                         "at the top of", "calling out", "calls out", "loudly", "into the wind")),
     (Emotion.SARCASTIC, ("sarcas", "dryly", "dry", "deadpan", "wry", "ironic", "mock", "snark",
                          "sardonic", "facetious")),
+    (Emotion.SUSPENSEFUL, ("suspense", "tense", "tension", "ominous", "menac", "foreboding",
+                           "dread", "eerie", "mysterious", "warily", "wary", "cautious",
+                           "guarded", "deliberate", "measured", "hesitant", "hesitat",
+                           "careful", "sinister", "intense", "low and slow")),
     (Emotion.ANGRY, ("angr", "furious", "fury", "rage", "seeth", "snap", "snarl", "irritat",
                      "annoy", "bitter", "hostile", "through (?:clenched )?teeth", "livid", "heated",
                      "cold(?:ly)?", "venom")),
@@ -99,6 +104,9 @@ _INFER_LEXICON: dict[Emotion, tuple[str, ...]] = {
                       "let's go", "come on!"),
     Emotion.CALM: ("it's okay", "it's alright", "breathe", "relax", "take your time", "easy",
                    "don't worry", "it's fine"),
+    Emotion.SUSPENSEFUL: ("don't move", "stay still", "be quiet", "shh", "did you hear",
+                          "something's wrong", "not alone", "it's coming", "who's there",
+                          "behind you", "don't make a sound", "don't look", "it's here"),
 }
 
 
@@ -118,11 +126,14 @@ def infer_emotion(sentence: str) -> tuple[Emotion, float]:
     exclaims = text.count("!")
     if exclaims >= 2 or (exclaims >= 1 and caps_ratio > 0.6 and len(letters) > 3):
         return Emotion.SHOUTING, 0.55
-    scores = {emo: sum(1 for w in words if re.search(r"(?<![a-z])" + re.escape(w), lower))
+    scores = {emo: sum(1 for w in words
+                       if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", lower))
               for emo, words in _INFER_LEXICON.items()}
     best = max(scores, key=scores.get)
     if scores[best] == 0:
         if exclaims:
             return Emotion.EXCITED, 0.35
+        if text.rstrip("\"'”").endswith(("...", "…")):
+            return Emotion.SUSPENSEFUL, 0.3  # trailing off
         return Emotion.NEUTRAL, 0.0
     return best, min(0.6, 0.3 + 0.15 * scores[best])

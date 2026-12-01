@@ -155,6 +155,7 @@ class Script:
 @dataclass
 class ParseOptions:
     read_scene_headings: bool = True
+    read_scene_prefix: bool = False  # say "Interior/Exterior" for INT./EXT.
     read_parentheticals: bool = False
     read_title_page: bool = False
     infer_emotions: bool = True

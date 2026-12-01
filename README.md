@@ -111,7 +111,7 @@ Then:
 ### Settings
 
 - **Speech engine:** Kokoro or Windows SAPI. Switching works during playback.
-- **What is read aloud:** scene headings (on by default), parentheticals, title page.
+- **What is read aloud:** scene headings (on by default), parentheticals, title page. Scene headings are read as location and time only ("INT. LIVING ROOM – NIGHT" → "Living room. Night."). Tick *Also say INT. / EXT.* to hear "Interior"/"Exterior" too.
 - **Emotion:** turn inference on or off, and turn emotional delivery on or off.
 - **Highlighting:** word highlight, follow playback, and the pause between sentences.
 - **Performance:**
@@ -170,7 +170,7 @@ The app finds Tesseract in its default install location, or via `TESSDATA_PREFIX
 .venv\Scripts\python -m pytest
 ```
 
-There are 74 tests (about 45 s). They cover:
+There are 81 tests (about 45 s). They cover:
 
 - PDF errors: invalid, encrypted and scanned files;
 - word coordinates, and page-number, header and footer removal;

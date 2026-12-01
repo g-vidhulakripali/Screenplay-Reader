@@ -20,7 +20,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..character_manager import CharacterManager
 from ..emotion_engine import DELIVERY, Emotion, EmotionSource, apply_final_punctuation, delivery_for
-from ..screenplay_parser.models import NARRATOR, Script, Segment
+from ..screenplay_parser.models import Script, Segment
 from ..speech_engine.registry import EngineRegistry
 from ..speech_engine.service import (PRIORITY_BACKGROUND, PRIORITY_LOOKAHEAD, PRIORITY_NOW,
                                      PRIORITY_PREVIEW, GenerationService, SynthesisJob)
@@ -123,7 +123,9 @@ class ReadingController(QObject):
         return self.registry.get(self.settings.engine_id)
 
     def resolve_emotion(self, seg: Segment) -> tuple[Emotion, EmotionSource]:
-        default = None if seg.speaker == NARRATOR else self.characters.profile(seg.speaker).emotion
+        # The narrator's default emotion (Characters tab) applies to action and
+        # scene headings, e.g. a suspenseful narrator for a thriller.
+        default = self.characters.profile(seg.speaker).emotion
         return seg.resolve_emotion(default, self.settings.infer_emotions)
 
     def build_job(self, i: int, priority: int) -> SynthesisJob:
