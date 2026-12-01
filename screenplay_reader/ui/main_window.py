@@ -32,6 +32,8 @@ from .reader_panel import ReaderPanel
 from .settings_panel import SettingsPanel
 from .timeline import TimelinePanel
 from .voice_lab import VoiceLab
+from ..sound_design import SoundDesigner
+from ..sound_design.bed_player import BedPlayer
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +76,9 @@ class MainWindow(QMainWindow):
         self.characters = CharacterManager()
         self.controller = ReadingController(service, registry, self.characters, settings,
                                             self.player, self.preview_player)
+        # Sound design: effects at the spoken word + scene ambience/score beds.
+        self.designer = SoundDesigner(settings, BedPlayer(self))
+        self.controller.sfx_provider = self.designer.overlays
         self.pdf: PdfDocument | None = None
         self.pages = []
         self.script: Script | None = None
@@ -262,6 +267,10 @@ class MainWindow(QMainWindow):
         self.service.status_changed.connect(self.timeline.set_status)
         self.service.busy_changed.connect(self.timeline.set_busy)
         self.preview_player.finished.connect(self._on_preview_finished)
+        self.player.recovered.connect(lambda m: self.show_message("info", m))
+        c.segment_changed.connect(self.designer.on_segment)
+        c.state_changed.connect(self.designer.on_state)
+        self.designer.plan_changed.connect(self.reader.sound_label.setText)
 
         self.pdf_view.canvas.clicked.connect(self._on_pdf_click)
         self.pdf_view.page_changed.connect(self._on_view_page)
@@ -292,6 +301,7 @@ class MainWindow(QMainWindow):
         sp.delivery_changed.connect(self._on_delivery_changed)
         sp.resources_changed.connect(self._on_resources_changed)
         sp.clear_cache_requested.connect(self._clear_cache)
+        sp.sound_changed.connect(self._on_sound_changed)
         self.perf.release_model_requested.connect(self._release_model)
 
     # ============================================================= engines
@@ -461,6 +471,7 @@ class MainWindow(QMainWindow):
         if save:
             self.db.save_document(self.fingerprint, self.path, overrides=self.overrides.to_dict())
         was_playing = self.controller.state in (State.PLAYING, State.BUFFERING)
+        self.designer.set_script(script, self.controller.resolve_emotion)
         self.controller.set_script(script, start_index)
         self.timeline.set_total(len(script.segments))
         self.inspector.populate(script)
@@ -571,7 +582,9 @@ class MainWindow(QMainWindow):
         self.reader.show_segment(seg.kind, speaker, voice, emotion, source.value,
                                  seg.explicit_direction if source.value == "explicit" else "",
                                  [sw.word.text for sw in seg.words], [bool(sw.say) for sw in seg.words],
-                                 w, sync)
+                                 w, sync, {k for k, sw in enumerate(seg.words) if sw.emphasis}
+                                 if self.settings.word_emphasis else None)
+        self.reader.sound_label.setText(self.designer.describe(seg.index))
         if engine is not None:
             spk_voice = self.characters.voice_for(seg.speaker, engine) if seg.speaker != NARRATOR else None
             self.reader.set_voice_lists(engine.list_voices(), spk_voice,
@@ -786,6 +799,16 @@ class MainWindow(QMainWindow):
         if self.pages:
             self.reparse(save=False)  # inferred emotions depend on the setting
         self.controller.invalidate()
+        self.designer.replan()
+
+    def _on_sound_changed(self) -> None:
+        self.designer.library.clear()  # pick up newly added user WAVs
+        self.designer.apply_settings()
+        if self.controller.state in (State.PLAYING, State.BUFFERING):
+            self.designer.on_state(State.PLAYING)
+        seg = self.controller.current_segment
+        if seg is not None:
+            self.reader.sound_label.setText(self.designer.describe(seg.index))
 
     def _on_resources_changed(self) -> None:
         self.cache.limit_bytes = self.settings.cache_limit_mb * 1024 * 1024
@@ -883,5 +906,6 @@ class MainWindow(QMainWindow):
             self.controller.stop()
             self.player.release()
             self.preview_player.release()
+            self.designer.shutdown()
         finally:
             super().closeEvent(event)

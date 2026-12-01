@@ -38,6 +38,36 @@ def soft_limit(x: np.ndarray, limit: float = LIMIT) -> np.ndarray:
     return y
 
 
+def emphasize_words(samples: np.ndarray, sr: int, timings, emphasis: set[int],
+                    gain_db: float, pause_ms: int) -> np.ndarray:
+    """Make emphasised words stand out using their measured timing: a short
+    pause before the word (like a reader leaning into it) and extra loudness
+    on the word itself. ``timings`` (WordTiming list) is shifted in place so
+    word highlighting stays exact."""
+    x = samples.astype(np.float32, copy=True)
+    g = 10 ** (gain_db / 20.0)
+    fade = max(1, int(0.012 * sr))
+    order = sorted((t for t in timings if t.word_index in emphasis and t.source == "engine"),
+                   key=lambda t: t.start_ms, reverse=True)
+    first_start = min((t.start_ms for t in timings), default=0)
+    for t in order:  # back to front so earlier offsets stay valid
+        a, b = int(t.start_ms * sr / 1000), int(t.end_ms * sr / 1000)
+        a, b = max(0, min(a, len(x))), max(0, min(b, len(x)))
+        if b - a > 2 * fade and g != 1.0:
+            env = np.ones(b - a, np.float32) * g
+            env[:fade] = np.linspace(1.0, g, fade)
+            env[-fade:] = np.linspace(g, 1.0, fade)
+            x[a:b] *= env
+        if pause_ms > 0 and t.start_ms > first_start:
+            gap = int(pause_ms * sr / 1000)
+            x = np.concatenate([x[:a], np.zeros(gap, np.float32), x[a:]])
+            for u in timings:
+                if u.start_ms >= t.start_ms:
+                    u.start_ms += pause_ms
+                    u.end_ms += pause_ms
+    return soft_limit(x)
+
+
 def finalise(samples: np.ndarray, gain: float = 1.0, normalise: bool = True) -> np.ndarray:
     x = samples.astype(np.float32, copy=True)
     if len(x) == 0:

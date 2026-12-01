@@ -4,6 +4,8 @@ The story ("The Lighthouse Keeper") was written for this project and is free
 of third-party copyright. It deliberately exercises the parser: a title page,
 four characters (one introduced with they/them pronouns), emotional cue
 extensions, parentheticals, camera directions, transitions, scene numbers,
+sound cues (THUNDER, BOOM!, a ship's horn), an underlined and an all-caps
+emphasised word,
 page numbers, running headers/footers, and dialogue split across a page break
 with (MORE)/(CONT'D).
 """
@@ -29,6 +31,7 @@ SCRIPT = [
     ("heading", "INT. LIGHTHOUSE - NIGHT", 1),
     ("action", "Rain hammers the windows. MAYA (30s), soaked and shivering, pushes the heavy "
                "door shut behind her. She drops a lantern on the table."),
+    ("action", "THUNDER rolls across the bay. BOOM! The windows rattle in their frames."),
     ("action", "CLOSE ON the lantern. Its flame flickers, then steadies."),
     ("cue", "ELI (O.S.)"),
     ("dialogue", "Who's there?"),
@@ -57,6 +60,8 @@ SCRIPT = [
     ("cue", "JUNE"),
     ("paren", "(excited)"),
     ("dialogue", "I fixed the backup generator! We can run the lamp on full power!"),
+    ("cue", "MAYA"),
+    ("dialogue_u", "Then we have to go NOW.", ["have"]),
     ("cue", "ELI"),
     ("paren", "(calmly)"),
     ("dialogue", "Then go. Mr. Hale built this tower in 1890, and it has never gone dark."),
@@ -162,6 +167,18 @@ def build_pdf(path: str, flush_left: bool = False) -> str:
         elif kind == "dialogue":
             for ln in textwrap.wrap(el[1], WRAP["dialogue"]):
                 put(xs["dialogue"], ln)
+        elif kind == "dialogue_u":  # dialogue with underlined (emphasised) words
+            for ln in textwrap.wrap(el[1], WRAP["dialogue"]):
+                if state["page"] is None or state["y"] > BOTTOM:
+                    new_page()
+                y = state["y"]
+                put(xs["dialogue"], ln)
+                for word in el[2]:
+                    col = f" {ln} ".find(f" {word} ")
+                    if col >= 0:
+                        x0 = xs["dialogue"] + col * CHAR_W
+                        state["page"].draw_line((x0, y + 2), (x0 + len(word) * CHAR_W, y + 2),
+                                                width=0.8)
         elif kind == "dialogue_split":
             lines = textwrap.wrap(el[1], WRAP["dialogue"])
             k = el[2]
@@ -194,6 +211,7 @@ EXPECTED_DIALOGUE_SENTENCES = [
     ("DR. OKAFOR", "Please, is anyone there?"),
     ("JUNE", "I fixed the backup generator!"),
     ("JUNE", "We can run the lamp on full power!"),
+    ("MAYA", "Then we have to go NOW."),
     ("ELI", "Then go."),
     ("ELI", "Mr. Hale built this tower in 1890, and it has never gone dark."),
     ("DR. OKAFOR", "We see you!"),

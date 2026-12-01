@@ -110,6 +110,46 @@ _INFER_LEXICON: dict[Emotion, tuple[str, ...]] = {
 }
 
 
+_ACTION_LEXICON: dict[Emotion, tuple[str, ...]] = {
+    Emotion.SUSPENSEFUL: ("creak", "creaks", "creaking", "shadow", "shadows", "darkness", "silence",
+                          "silent", "slowly", "footsteps", "eerie", "flicker", "flickers",
+                          "flickering", "lurks", "lurking", "fog", "mist", "empty", "creeps",
+                          "creeping", "freezes", "holds her breath", "holds his breath",
+                          "holds their breath", "nothing moves", "watches", "listens", "waits",
+                          "something moves", "a figure", "pitch black", "dimly"),
+    Emotion.FEARFUL: ("screams", "scream", "terror", "terrified", "blood", "bloody", "trembling",
+                      "trembles", "panic", "panics", "flees", "cowers", "horror", "horrified",
+                      "gasps"),
+    Emotion.EXCITED: ("explodes", "explosion", "races", "sprints", "chases", "chase", "crashes",
+                      "smashes", "leaps", "opens fire", "gunfire", "chaos", "boom", "bang",
+                      "bursts", "charges", "dives", "slams", "speeds", "skids", "fires", "erupts"),
+    Emotion.SAD: ("tears", "weeps", "weeping", "cries", "crying", "grave", "funeral", "mourns",
+                  "sobs", "sobbing", "grief", "coffin", "alone"),
+    Emotion.ANGRY: ("punches", "shoves", "storms out", "glares", "rage", "furious", "hurls",
+                    "smashes his", "smashes her", "kicks"),
+    Emotion.HAPPY: ("laughs", "laughing", "smiles", "grins", "hugs", "embrace", "celebrate",
+                    "cheers", "dances", "beaming"),
+    Emotion.CALM: ("sunlight", "sunrise", "sunset", "gentle", "gently", "peaceful", "quiet morning",
+                   "breeze", "serene", "softly"),
+}
+
+
+def infer_narration_emotion(sentence: str) -> tuple[Emotion, float]:
+    """Mood of an action line from story vocabulary ("The floorboards creak"
+    -> suspense, "The car explodes" -> intense/excited). Conservative: needs
+    at least one clear cue and returns NEUTRAL otherwise."""
+    lower = sentence.lower()
+    # "tears at / tears open" means ripping, not crying
+    lower = re.sub(r"\btears (at|open|off|through|apart|into|away|across|down|up|out)\b", "rips", lower)
+    scores = {emo: sum(1 for w in words
+                       if re.search(r"(?<![a-z])" + re.escape(w) + r"(?![a-z])", lower))
+              for emo, words in _ACTION_LEXICON.items()}
+    best = max(scores, key=scores.get)
+    if scores[best] == 0:
+        return Emotion.NEUTRAL, 0.0
+    return best, min(0.6, 0.3 + 0.15 * scores[best])
+
+
 def infer_emotion(sentence: str) -> tuple[Emotion, float]:
     """Very light contextual inference. Returns ``(emotion, confidence)``.
 

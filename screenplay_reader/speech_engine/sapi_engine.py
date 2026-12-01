@@ -153,8 +153,9 @@ class SapiEngine(SpeechEngine):
             rate, pitch = max(-10, min(10, rate)), max(-10, min(10, pitch))
             safe = text.replace("<", " ").replace(">", " ").replace("&", "+")
             prefix = f'<pitch absmiddle="{pitch}"><rate absspeed="{rate}">'
+            body, body_map = _with_emph(safe, params.extra.get("emphasis") or [])
             try:
-                voice.Speak(prefix + safe + "</rate></pitch>", _SVSFlagsAsync | _SVSFIsXML)
+                voice.Speak(prefix + body + "</rate></pitch>", _SVSFlagsAsync | _SVSFIsXML)
                 deadline = time.time() + 30 + len(text) * 0.2
                 while time.time() < deadline:
                     self._pump()
@@ -173,11 +174,38 @@ class SapiEngine(SpeechEngine):
         for k, (pos, cpos, length) in enumerate(events):
             start = pos / _BYTES_PER_SEC
             end = events[k + 1][0] / _BYTES_PER_SEC if k + 1 < len(events) else duration
-            c0 = cpos - len(prefix)
+            k = cpos - len(prefix)
+            if k < 0 or k >= len(body_map):
+                continue
+            # map the position in the XML body back to the plain request text
+            c0 = next((body_map[j] for j in range(k, len(body_map)) if body_map[j] >= 0), -1)
             if c0 < 0:
                 continue
             char_timings.append((c0, c0 + length, start, max(start, end)))
         return SynthesisResult(pcm, SAMPLE_RATE, char_timings, None)
+
+
+def _with_emph(text: str, ranges: list[tuple[int, int]]) -> tuple[str, list[int]]:
+    """Insert SAPI ``<emph>`` tags; return the XML body and, for each body
+    character, its index in ``text`` (-1 for tag characters)."""
+    out: list[str] = []
+    mapping: list[int] = []
+    pos = 0
+    for a, b in sorted(ranges):
+        if a < pos:
+            continue
+        out.append(text[pos:a])
+        mapping.extend(range(pos, a))
+        out.append("<emph>")
+        mapping.extend([-1] * 6)
+        out.append(text[a:b])
+        mapping.extend(range(a, b))
+        out.append("</emph>")
+        mapping.extend([-1] * 7)
+        pos = b
+    out.append(text[pos:])
+    mapping.extend(range(pos, len(text)))
+    return "".join(out), mapping
 
 
 def _ensure_wintypes():  # pragma: no cover - import side effect helper

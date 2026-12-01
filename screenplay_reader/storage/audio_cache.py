@@ -22,11 +22,12 @@ CACHE_FORMAT_VERSION = 3  # bump whenever post-processing changes the audio
 
 
 def cache_key(engine_id: str, engine_version: str, voice_id: str, speed: float, pitch: float,
-              gain: float, says: list[str]) -> str:
+              gain: float, says: list[str], extra: dict | None = None) -> str:
+    """``extra`` carries any further audio-affecting options (e.g. emphasis)."""
     payload = json.dumps({
         "v": CACHE_FORMAT_VERSION, "engine": engine_id, "engine_version": engine_version,
         "voice": voice_id, "speed": round(speed, 3), "pitch": round(pitch, 3),
-        "gain": round(gain, 3), "says": says,
+        "gain": round(gain, 3), "says": says, "extra": extra or {},
     }, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

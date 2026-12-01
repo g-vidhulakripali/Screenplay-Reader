@@ -143,8 +143,57 @@ class PdfDocument:
                     "Install Tesseract (see README) to read scanned screenplays.")
             textpage = page.get_textpage_ocr(language="eng", dpi=300, full=True, tessdata=tessdata)
         raw = page.get_text("words", textpage=textpage)
-        return PageText(page=index, width=width, height=height,
-                        lines=build_lines(index, raw, width, height), ocr_used=ocr)
+        lines = build_lines(index, raw, width, height)
+        if not ocr:
+            try:
+                apply_word_styles(page, [w for ln in lines for w in ln.words])
+            except Exception:  # styling is a nice-to-have; never break extraction
+                log.debug("style detection failed on page %d", index, exc_info=True)
+        return PageText(page=index, width=width, height=height, lines=lines, ocr_used=ocr)
+
+
+def apply_word_styles(page, words: list[Word]) -> None:
+    """Mark words that are italic, bold or underlined (screenplay emphasis).
+
+    Italic/bold come from the font of the text span containing the word;
+    underlines are thin horizontal vector lines drawn just below a word."""
+    spans = []
+    for block in page.get_text("dict").get("blocks", []):
+        for line in block.get("lines", []):
+            for s in line.get("spans", []):
+                font = s.get("font", "").lower()
+                flags = s.get("flags", 0)
+                style = ""
+                if flags & 2 or "italic" in font or "oblique" in font:
+                    style += "i"
+                if flags & 16 or "bold" in font:
+                    style += "b"
+                if style:
+                    spans.append((fitz.Rect(s["bbox"]), style))
+    rules = []
+    for d in page.get_drawings():
+        for item in d.get("items", []):
+            if item[0] == "l":
+                p1, p2 = item[1], item[2]
+                if abs(p1.y - p2.y) < 1.0 and abs(p2.x - p1.x) > 3:
+                    rules.append((min(p1.x, p2.x), max(p1.x, p2.x), (p1.y + p2.y) / 2))
+            elif item[0] == "re":
+                r = item[1]
+                if r.height < 2.5 and r.width > 3:
+                    rules.append((r.x0, r.x1, (r.y0 + r.y1) / 2))
+    for w in words:
+        cx, cy = (w.x0 + w.x1) / 2, (w.y0 + w.y1) / 2
+        style = ""
+        for rect, st in spans:
+            if rect.x0 <= cx <= rect.x1 and rect.y0 <= cy <= rect.y1:
+                style = st
+                break
+        width = max(1.0, w.x1 - w.x0)
+        for x0, x1, y in rules:
+            if w.y1 - 4 <= y <= w.y1 + 4 and (min(x1, w.x1) - max(x0, w.x0)) >= 0.6 * width:
+                style += "u"
+                break
+        w.style = style
 
 
 _MARGIN_NUMBER_RE = re.compile(r"^\d{1,4}[A-Z]{0,2}\.?$")

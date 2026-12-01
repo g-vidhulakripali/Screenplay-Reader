@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import re
 
-from ..emotion_engine import Emotion, emotion_from_direction, infer_emotion
+from ..emotion_engine import (Emotion, emotion_from_direction, infer_emotion,
+                              infer_narration_emotion)
 from ..pdf_engine.models import Word
 from .models import NARRATOR, Block, BlockType, ParseOptions, Segment, SpokenWord
 from .patterns import (ABBREVIATIONS, ACRONYMS, CAMERA_LINE_RE, CAMERA_MOVE_RE,
@@ -166,6 +167,29 @@ def strip_camera_prefix(sentence: list[SpokenWord]) -> list[SpokenWord] | None:
     return sentence
 
 
+def mark_emphasis(words: list[SpokenWord], names: set[str]) -> None:
+    """Flag words the writer emphasised: underlined, italic or bold text, and
+    ALL-CAPS words inside otherwise normal-case text ("I said NO."). Character
+    names and acronyms are not emphasis. If most of a block is styled (e.g. a
+    bold scene), styling carries no emphasis."""
+    spoken = [sw for sw in words if sw.say and _alnum(sw.say)]
+    if not spoken:
+        return
+    styled = sum(1 for sw in spoken if sw.word.style)
+    style_counts = styled <= 0.6 * len(spoken)
+    alpha = [re.sub(r"[^A-Za-z]", "", sw.word.text) for sw in spoken]
+    alpha = [a for a in alpha if len(a) >= 2]
+    caps_share = sum(a.isupper() for a in alpha) / max(1, len(alpha))
+    for sw in spoken:
+        core = re.sub(r"'[sS]$", "", re.sub(r"[^A-Za-z']", "", sw.word.text))
+        bare = core.replace("'", "")
+        if style_counts and sw.word.style:
+            sw.emphasis = True
+        elif (len(bare) >= 2 and bare.isupper() and caps_share < 0.5 and bare not in names
+              and bare not in ACRONYMS):
+            sw.emphasis = True
+
+
 def _silence_inline_parentheticals(words: list[SpokenWord]) -> str | None:
     """Silence ``(beat)``-style asides inside dialogue; return the last direction text."""
     depth = 0
@@ -198,8 +222,9 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
         seg = Segment(index=len(segments), key=f"{block.id}#s{n}", kind=kind, speaker=speaker,
                       words=sentence, block_id=block.id, scene_index=block.scene_index,
                       explicit_emotion=explicit, explicit_direction=direction)
-        if kind == "dialogue" and options.infer_emotions and explicit is None:
-            emo, conf = infer_emotion(seg.speak_text)
+        if options.infer_emotions and explicit is None and kind in ("dialogue", "narration"):
+            infer = infer_emotion if kind == "dialogue" else infer_narration_emotion
+            emo, conf = infer(seg.speak_text)
             if emo != Emotion.NEUTRAL and conf > 0:
                 seg.inferred_emotion = emo
         segments.append(seg)
@@ -258,6 +283,8 @@ def build_segments(blocks: list[Block], options: ParseOptions, names: set[str]) 
         words = [SpokenWord(w, speakable(w.text, names)) for w in block.words]
         if kind == "dialogue":
             inline = _silence_inline_parentheticals(words)
+        mark_emphasis(words, names)
+        if kind == "dialogue":
             inline_emo = emotion_from_direction(inline) if inline else None
             if inline_emo:
                 speech_emotion, speech_direction = inline_emo, inline

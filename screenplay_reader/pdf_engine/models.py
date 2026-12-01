@@ -19,6 +19,7 @@ class Word:
     y1: float
     line_id: int = -1  # global index of the owning Line
     index: int = -1  # global word index within the document
+    style: str = ""  # typographic emphasis: any of "i" (italic), "b" (bold), "u" (underlined)
 
     @property
     def rect(self) -> tuple[float, float, float, float]:

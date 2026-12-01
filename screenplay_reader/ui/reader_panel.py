@@ -50,13 +50,16 @@ class ReaderPanel(QWidget):
         self.emotion_label = QLabel("Emotion: —", objectName="muted")
         self.emotion_label.setWordWrap(True)
         self.sync_label = QLabel("", objectName="muted")
+        self.sound_label = QLabel("", objectName="muted")
+        self.sound_label.setWordWrap(True)
+        self.sound_label.setToolTip("Scene ambience, mood score and sound effects for this sentence")
         self.sentence_label = QLabel("", objectName="sentence")
         self.sentence_label.setWordWrap(True)
         self.sentence_label.setTextFormat(Qt.RichText)
         self.sentence_label.setMinimumHeight(70)
         self.sentence_label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         for w in (self.kind_label, self.speaker_label, self.voice_label, self.emotion_label,
-                  self.sync_label, self.sentence_label):
+                  self.sync_label, self.sound_label, self.sentence_label):
             cl.addWidget(w)
         lay.addWidget(card)
 
@@ -178,7 +181,7 @@ class ReaderPanel(QWidget):
 
     def show_segment(self, kind: str, speaker: str, voice: str, emotion: Emotion, source: str,
                      direction: str, words: list[str], spoken: list[bool], current: int,
-                     sync: str) -> None:
+                     sync: str, emph: set[int] | None = None) -> None:
         self.kind_label.setText({"dialogue": "DIALOGUE", "narration": "NARRATOR · ACTION",
                                  "scene": "NARRATOR · SCENE HEADING",
                                  "parenthetical": "NARRATOR · DIRECTION"}.get(kind, kind.upper()))
@@ -197,6 +200,8 @@ class ReaderPanel(QWidget):
             t = html.escape(w)
             if i == current:
                 parts.append(f"<span style='background:#f0a63a;color:#1a1205;border-radius:3px'>{t}</span>")
+            elif sp is True and emph and i in emph:
+                parts.append(f"<b><u>{t}</u></b>")
             elif not sp:
                 parts.append(f"<span style='color:#6b7280'>{t}</span>")
             else:
@@ -209,5 +214,6 @@ class ReaderPanel(QWidget):
         self.voice_label.setText("Voice: —")
         self.emotion_label.setText("Emotion: —")
         self.sync_label.setText("")
+        self.sound_label.setText("")
         self.sentence_label.setText("")
         self.emotion_note.setText("")

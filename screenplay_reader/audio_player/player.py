@@ -7,6 +7,14 @@ decoder is needed, and QMediaPlayer's FFmpeg backend can deadlock in
 (e.g. pressing Next during playback). ``processedUSecs`` also gives an exact
 play position for word highlighting.
 
+Resilience: Windows invalidates an audio stream when the output device goes
+away or changes (Bluetooth headphones reconnecting or switching to their
+hands-free profile, unplugging, changing the default device). The sink then
+stops with ``IOError``. Instead of failing, the player reopens the *current*
+default device, rewinds a fraction of a second and continues; it also moves
+playback when the default output device changes. Only if the device stays
+unusable after several attempts is an error reported.
+
 Contains no screenplay logic – the reading controller decides *what* to play.
 """
 from __future__ import annotations
@@ -21,6 +29,8 @@ from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 log = logging.getLogger(__name__)
 
 TAIL_PADDING_S = 0.15  # silence appended so the device buffer drains before "finished"
+RECOVERY_REWIND_MS = 300  # replay a little so no word is lost after a device hiccup
+RECOVERY_DELAYS_MS = (250, 800, 2000)  # attempts before reporting an error
 
 
 def _name(value) -> str:
@@ -44,77 +54,110 @@ def read_wav(path: str) -> tuple[np.ndarray, int]:
     return x, sr
 
 
+MAX_OVERLAY_TAIL_S = 1.5
+
+
+def mix_overlays(samples: np.ndarray, sr: int, overlays) -> np.ndarray:
+    """Mix effect overlays into speech, extending the end for effect tails
+    (capped, with a fade) and soft-limiting peaks."""
+    end = len(samples)
+    parts = []
+    for fx, fx_sr, at_ms, gain in overlays:
+        if fx is None or len(fx) == 0:
+            continue
+        if fx_sr != sr:
+            n = max(1, int(round(len(fx) * sr / fx_sr)))
+            fx = np.interp(np.linspace(0, len(fx) - 1, n), np.arange(len(fx)), fx).astype(np.float32)
+        at = int(max(0, at_ms) / 1000 * sr)
+        parts.append((fx, at, gain))
+        end = max(end, at + len(fx))
+    end = min(end, len(samples) + int(MAX_OVERLAY_TAIL_S * sr))
+    out = np.zeros(end, np.float32)
+    out[:len(samples)] = samples
+    for fx, at, gain in parts:
+        if at >= end:
+            continue
+        seg = fx[: end - at] * gain
+        if at + len(fx) > end:  # truncated tail: fade it out
+            k = min(len(seg), int(0.3 * sr))
+            seg[-k:] *= np.linspace(1, 0, k, dtype=np.float32)
+        out[at:at + len(seg)] += seg
+    limit = 0.92
+    over = np.abs(out) > limit
+    if np.any(over):
+        out[over] = np.sign(out[over]) * (limit + 0.08 * np.tanh((np.abs(out[over]) - limit) / 0.08))
+    return out
+
+
 class AudioPlayer(QObject):
     finished = Signal()
     error = Signal(str)
+    recovered = Signal(str)  # informational: playback moved/reopened after a device problem
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._sink: QAudioSink | None = None
         self._buffer: QBuffer | None = None
+        self._device_id: bytes = b""
         self._volume = 1.0
         self._base_ms = 0
         self._rate = 48000
         self._active = False
+        self._paused = False
+        self._samples: np.ndarray | None = None  # current sentence, mono, source rate
+        self._sr = 24000
+        self._attempt = 0
         # QAudioSink.stateChanged cannot deliver its argument to Python in
         # PySide6 6.12 ("QAudio::State cannot be converted"), so the end of a
-        # sentence is detected by polling the sink state instead.
+        # sentence and device failures are detected by polling the sink state.
         self._poll = QTimer(self)
         self._poll.setInterval(20)
         self._poll.timeout.connect(self._check)
+        self._retry = QTimer(self)
+        self._retry.setSingleShot(True)
+        self._retry.timeout.connect(self._recover)
+        self._resume_ms = 0
+        self._devices = QMediaDevices(self)
+        self._devices.audioOutputsChanged.connect(self._on_outputs_changed)
 
     # ---------------------------------------------------------------- control
-    def play_file(self, path: str, start_ms: int = 0) -> None:
+    def play_file(self, path: str, start_ms: int = 0, overlays=None) -> None:
+        """Play a WAV. ``overlays``: optional [(samples, sample_rate, at_ms, gain)]
+        mixed on top (sound effects); the sentence may ring on for an
+        effect's tail of up to ``MAX_OVERLAY_TAIL_S``."""
         self._teardown()
+        self._samples = None
         try:
             samples, sr = read_wav(path)
         except Exception as exc:
             self.error.emit(f"The generated audio file could not be read: {exc}")
             return
-        device = QMediaDevices.defaultAudioOutput()
-        if device.isNull():
-            self.error.emit("No audio output device was found.")
-            return
-        fmt = self._format_for(device)
-        rate, channels = fmt.sampleRate(), fmt.channelCount()
-        start = int(max(0, start_ms) / 1000 * sr)
-        samples = samples[start:]
-        if sr != rate and len(samples):
-            n = max(1, int(round(len(samples) * rate / sr)))
-            samples = np.interp(np.linspace(0, len(samples) - 1, n),
-                                np.arange(len(samples)), samples).astype(np.float32)
-        samples = np.concatenate([samples, np.zeros(int(TAIL_PADDING_S * rate), np.float32)])
-        if channels > 1:
-            samples = np.repeat(samples[:, None], channels, axis=1).reshape(-1)
-        if fmt.sampleFormat() == QAudioFormat.SampleFormat.Float:
-            data = samples.astype("<f4").tobytes()
-        else:
-            data = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
-
-        self._buffer = QBuffer(self)
-        self._buffer.setData(QByteArray(data))
-        self._buffer.open(QIODevice.OpenModeFlag.ReadOnly)
-        self._sink = QAudioSink(device, fmt, self)
-        self._sink.setVolume(self._volume)
-        self._rate = rate
-        self._base_ms = max(0, start_ms)
-        self._active = True
-        self._sink.start(self._buffer)
-        if _name(self._sink.error()) != "NoError":
-            self._active = False
-            self.error.emit(f"Audio output error: {_name(self._sink.error())}")
-            return
-        self._poll.start()
+        if overlays:
+            samples = mix_overlays(samples, sr, overlays)
+        self._samples, self._sr = samples, sr
+        self._attempt = 0
+        self._paused = False
+        if not self._open(max(0, start_ms)):
+            self.error.emit("No working audio output device was found. Check that speakers or "
+                            "headphones are connected, then press Play.")
 
     def pause(self) -> None:
+        self._paused = True
+        if self._retry.isActive():  # paused while waiting to recover: resume later
+            self._retry.stop()
+            return
         if self._sink is not None:
             self._sink.suspend()
 
     def resume(self) -> None:
+        self._paused = False
         if self._sink is not None:
             self._sink.resume()
+        elif self._samples is not None and self._active:
+            self._recover()
 
     def stop(self) -> None:
+        self._samples = None
         self._teardown()
 
     def seek(self, ms: int) -> None:
@@ -126,7 +169,7 @@ class AudioPlayer(QObject):
 
     def position(self) -> int:
         if self._sink is None:
-            return 0
+            return self._resume_ms if self._active else 0
         return self._base_ms + int(self._sink.processedUSecs() // 1000)
 
     def is_playing(self) -> bool:
@@ -141,7 +184,7 @@ class AudioPlayer(QObject):
         return self._volume
 
     def release(self) -> None:
-        self._teardown()
+        self.stop()
 
     # --------------------------------------------------------------- internals
     @staticmethod
@@ -157,6 +200,46 @@ class AudioPlayer(QObject):
                 return pref
         return fmt
 
+    def _open(self, start_ms: int) -> bool:
+        """Start the current sentence from ``start_ms`` on the default device."""
+        self._close_sink()
+        device = QMediaDevices.defaultAudioOutput()
+        if device.isNull() or self._samples is None:
+            return False
+        fmt = self._format_for(device)
+        rate, channels = fmt.sampleRate(), fmt.channelCount()
+        samples = self._samples[int(start_ms / 1000 * self._sr):]
+        if self._sr != rate and len(samples):
+            n = max(1, int(round(len(samples) * rate / self._sr)))
+            samples = np.interp(np.linspace(0, len(samples) - 1, n),
+                                np.arange(len(samples)), samples).astype(np.float32)
+        samples = np.concatenate([samples, np.zeros(int(TAIL_PADDING_S * rate), np.float32)])
+        if channels > 1:
+            samples = np.repeat(samples[:, None], channels, axis=1).reshape(-1)
+        if fmt.sampleFormat() == QAudioFormat.SampleFormat.Float:
+            data = samples.astype("<f4").tobytes()
+        else:
+            data = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+        buf = QBuffer(self)
+        buf.setData(QByteArray(data))
+        buf.open(QIODevice.OpenModeFlag.ReadOnly)
+        sink = QAudioSink(device, fmt, self)
+        sink.setVolume(self._volume)
+        self._buffer, self._sink = buf, sink
+        self._device_id = bytes(device.id())
+        self._rate = rate
+        self._base_ms = start_ms
+        self._active = True
+        sink.start(buf)
+        if _name(sink.error()) not in ("NoError", "UnderrunError"):
+            log.warning("audio sink failed to start: %s", _name(sink.error()))
+            self._close_sink()
+            return False
+        if self._paused:
+            sink.suspend()
+        self._poll.start()
+        return True
+
     def _check(self) -> None:
         sink, buf = self._sink, self._buffer
         if sink is None or buf is None or not self._active:
@@ -168,17 +251,61 @@ class AudioPlayer(QObject):
             self._active = False
             self._poll.stop()
             QTimer.singleShot(0, self._finish)
-        elif state == "StoppedState" and _name(sink.error()) not in ("NoError", "UnderrunError"):
+        elif state == "StoppedState":
+            err = _name(sink.error())
+            if buf.atEnd():  # stopped right at the end: treat as finished
+                self._active = False
+                self._poll.stop()
+                QTimer.singleShot(0, self._finish)
+            elif err != "NoError":
+                self._device_failed(err)
+
+    def _device_failed(self, err: str) -> None:
+        pos = self.position()
+        log.warning("audio device error %s at %d ms (attempt %d)", err, pos, self._attempt + 1)
+        if self._sink is not None:  # rewind once, not again on every failed retry
+            self._resume_ms = max(0, pos - RECOVERY_REWIND_MS)
+        self._close_sink()
+        self._active = True  # still "playing" this sentence, waiting to recover
+        if self._attempt >= len(RECOVERY_DELAYS_MS):
             self._active = False
-            self._poll.stop()
-            self.error.emit(f"Audio output error: {_name(sink.error())}")
+            self._samples = None
+            self.error.emit("The audio device stopped responding (for example Bluetooth "
+                            "headphones disconnected or switched mode). Check your speakers "
+                            "or headphones, then press Play to continue from this sentence.")
+            return
+        delay = RECOVERY_DELAYS_MS[self._attempt]
+        self._attempt += 1
+        if not self._paused:
+            self._retry.start(delay)
+
+    def _recover(self) -> None:
+        if self._samples is None or not self._active:
+            return
+        if self._open(self._resume_ms):
+            self.recovered.emit("Audio device reconnected; playback continued.")
+        else:
+            self._device_failed("OpenError")
+
+    def _on_outputs_changed(self) -> None:
+        """Default output changed (headphones plugged in/out, device switched):
+        move the current sentence to the new device without losing position."""
+        if self._sink is None or self._samples is None:
+            return
+        new = QMediaDevices.defaultAudioOutput()
+        if new.isNull() or bytes(new.id()) == self._device_id:
+            return
+        pos = max(0, self.position() - 100)
+        log.info("default audio output changed; moving playback at %d ms", pos)
+        if self._open(pos):
+            self.recovered.emit(f"Playback moved to {new.description()}.")
 
     def _finish(self) -> None:
+        self._samples = None
         self._teardown()
         self.finished.emit()
 
-    def _teardown(self) -> None:
-        self._active = False
+    def _close_sink(self) -> None:
         self._poll.stop()
         sink, buf = self._sink, self._buffer
         self._sink = None
@@ -189,3 +316,9 @@ class AudioPlayer(QObject):
         if buf is not None:
             buf.close()
             buf.deleteLater()
+
+    def _teardown(self) -> None:
+        self._active = False
+        self._retry.stop()
+        self._resume_ms = 0
+        self._close_sink()

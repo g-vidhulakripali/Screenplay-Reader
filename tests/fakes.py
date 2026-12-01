@@ -77,9 +77,11 @@ class FakePlayer(QObject):
         self.playing = False
         self.paused_count = 0
         self.vol = 1.0
+        self.overlays: list = []
 
-    def play_file(self, path, start_ms=0):
+    def play_file(self, path, start_ms=0, overlays=None):
         self.played.append(path)
+        self.overlays.append(overlays)
         self.pos = start_ms
         self.playing = True
 

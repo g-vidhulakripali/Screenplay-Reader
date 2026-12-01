@@ -17,6 +17,7 @@ from __future__ import annotations
 import gc
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 
@@ -56,6 +57,26 @@ _BLENDS = [
     ("nx_nova_liam", "Nova + Liam blend", ("af_nova", "am_liam"), "en-US"),
     ("nx_emma_george", "Emma + George blend", ("bf_emma", "bm_george"), "en-GB"),
 ]
+
+
+_WORD_CORE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’-]*")
+
+
+def mark_stress(text: str, ranges: list[tuple[int, int]]) -> str:
+    """Wrap emphasised words in misaki's stress markup ``[word](+2)``.
+
+    Only the word core is wrapped (punctuation stays outside) so the G2P
+    tokens - and therefore Kokoro's word timestamps - keep the original text."""
+    out, pos = [], 0
+    for a, b in sorted(ranges):
+        m = _WORD_CORE.search(text, a, b)
+        if not m or m.start() < pos:
+            continue
+        out.append(text[pos:m.start()])
+        out.append(f"[{m.group(0)}](+2)")
+        pos = m.end()
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def kokoro_dir() -> Path:
@@ -214,7 +235,8 @@ class KokoroEngine(SpeechEngine):
             tokens: list[tuple[str, float, float]] = []
             offset = 0.0
             try:
-                for result in pipeline(text, voice=pack, speed=speed, split_pattern=None):
+                marked = mark_stress(text, params.extra.get("emphasis") or [])
+                for result in pipeline(marked, voice=pack, speed=speed, split_pattern=None):
                     audio = result.audio
                     if audio is None:
                         continue

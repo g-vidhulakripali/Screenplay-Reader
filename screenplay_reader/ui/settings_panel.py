@@ -1,9 +1,9 @@
 """Settings tab: speech engine, reading rules, emotion handling, resources."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
-                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from ..storage.settings import AppSettings
 
@@ -14,6 +14,7 @@ class SettingsPanel(QWidget):
     delivery_changed = Signal()  # affects generated audio
     resources_changed = Signal()
     clear_cache_requested = Signal()
+    sound_changed = Signal()  # effects / ambience / score settings
 
     def __init__(self, settings: AppSettings, parent=None):
         super().__init__(parent)
@@ -79,12 +80,61 @@ class SettingsPanel(QWidget):
                                                             self.delivery_changed))
         v.addWidget(self.infer)
         v.addWidget(self.delivery)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Expressiveness"))
+        self.expressive = QComboBox()
+        for key, label in (("subtle", "Subtle"), ("normal", "Normal"), ("dramatic", "Dramatic")):
+            self.expressive.addItem(label, key)
+        self.expressive.setCurrentIndex(max(0, self.expressive.findData(settings.expressiveness)))
+        self.expressive.setToolTip("How strongly emotions, emphasis and dramatic pauses are "
+                                   "performed. Applies from the next sentence.")
+        self.expressive.currentIndexChanged.connect(
+            lambda _i: self._set("expressiveness", self.expressive.currentData(), self.delivery_changed))
+        row.addWidget(self.expressive, 1)
+        v.addLayout(row)
+        self.emphasis = QCheckBox("Stress emphasised words (underlined, italic, bold or CAPS)")
+        self.emphasis.setChecked(settings.word_emphasis)
+        self.emphasis.toggled.connect(lambda val: self._set("word_emphasis", val, self.delivery_changed))
+        v.addWidget(self.emphasis)
         hon = QLabel("Neither bundled engine has a true emotion control. Emotions are approximated "
                      "with rate, pitch, loudness and punctuation-driven intonation; whispering and "
                      "sarcasm cannot be reproduced realistically. See docs/EMOTION.md.",
                      objectName="muted")
         hon.setWordWrap(True)
         v.addWidget(hon)
+        lay.addWidget(g)
+
+        # --- sound design ------------------------------------------------------
+        g = QGroupBox("Sound design")
+        f = QFormLayout(g)
+        self._sound_rows = []
+        for label, en_attr, vol_attr, tip in (
+                ("Sound effects", "sfx_enabled", "sfx_volume",
+                 "BOOM, KNOCK, THUNDER... in action lines play at the moment the word is spoken."),
+                ("Scene ambience", "ambience_enabled", "ambience_volume",
+                 "Rain, sea, wind, city... chosen from each scene's heading and action."),
+                ("Mood score", "music_enabled", "music_volume",
+                 "A quiet tonal bed (tension, sad, warm, action) following the scene's emotions.")):
+            cb = QCheckBox(label)
+            cb.setToolTip(tip)
+            cb.setChecked(getattr(settings, en_attr))
+            sl = QSlider(Qt.Horizontal)
+            sl.setRange(0, 100)
+            sl.setValue(int(round(getattr(settings, vol_attr) * 100)))
+            sl.setToolTip(tip)
+            cb.toggled.connect(lambda val, a=en_attr: self._set(a, val, self.sound_changed))
+            sl.sliderReleased.connect(lambda s=sl, a=vol_attr: self._set(a, s.value() / 100,
+                                                                         self.sound_changed))
+            row = QHBoxLayout()
+            row.addWidget(cb)
+            row.addWidget(sl, 1)
+            f.addRow(row)
+            self._sound_rows.append((cb, sl))
+        note = QLabel("All sounds are generated on this computer. To use your own recordings, put "
+                      "WAV files named after an effect (boom.wav, knock.wav, thunder.wav...) in "
+                      "%LOCALAPPDATA%\\ScreenplayReader\\sounds.", objectName="muted")
+        note.setWordWrap(True)
+        f.addRow(note)
         lay.addWidget(g)
 
         # --- playback ----------------------------------------------------------

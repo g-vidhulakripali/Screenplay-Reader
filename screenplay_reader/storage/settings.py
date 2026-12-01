@@ -16,6 +16,15 @@ class AppSettings:
     read_title_page: bool = False
     infer_emotions: bool = True
     apply_emotion_delivery: bool = True
+    expressiveness: str = "dramatic"  # 'subtle' | 'normal' | 'dramatic'
+    word_emphasis: bool = True  # stress underlined/italic/CAPS words
+    # --- sound design (all generated locally) ---
+    sfx_enabled: bool = True
+    sfx_volume: float = 0.8
+    ambience_enabled: bool = True
+    ambience_volume: float = 0.35
+    music_enabled: bool = True
+    music_volume: float = 0.25
     word_highlight: bool = True
     follow_playback: bool = True
     lookahead: int = 3

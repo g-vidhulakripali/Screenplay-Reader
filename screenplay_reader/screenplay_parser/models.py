@@ -69,6 +69,7 @@ class Block:
 class SpokenWord:
     word: Word
     say: str  # text sent to the TTS engine ("" = displayed but not spoken)
+    emphasis: bool = False  # stressed when spoken (underline/italic/bold/CAPS in the script)
 
 
 @dataclass(eq=False)

@@ -24,7 +24,7 @@ from PySide6.QtCore import QObject, Signal
 from ..storage.audio_cache import AudioCache, CachedAudio, cache_key
 from ..synchronisation import align_words, build_request_text, token_char_ranges
 from .base import EngineError, SynthesisParams
-from .postprocess import finalise
+from .postprocess import emphasize_words, finalise
 from .registry import EngineRegistry
 
 log = logging.getLogger(__name__)
@@ -46,13 +46,18 @@ class SynthesisJob:
     gain: float = 1.0
     tag: object = None  # ('segment', index) | ('preview', token)
     priority: int = PRIORITY_LOOKAHEAD
+    emphasis: tuple[int, ...] = ()  # indices into ``says`` to stress
+    emphasis_db: float = 0.0  # extra loudness on emphasised words
+    emphasis_pause_ms: int = 0  # short pause before an emphasised word
     key: str = field(default="")
     seq: int = 0
 
     def __post_init__(self):
         if not self.key:
+            extra = ({"emph": list(self.emphasis), "db": self.emphasis_db,
+                      "pause": self.emphasis_pause_ms} if self.emphasis else None)
             self.key = cache_key(self.engine_id, self.engine_version, self.voice_id, self.speed,
-                                 self.pitch, self.gain, self.says)
+                                 self.pitch, self.gain, self.says, extra)
 
 
 class GenerationService(QObject):
@@ -202,8 +207,10 @@ class GenerationService(QObject):
             return hit
         engine = self._activate(job.engine_id)
         text, ranges = build_request_text(job.says)
+        emph_ranges = [ranges[i] for i in job.emphasis if 0 <= i < len(ranges) and ranges[i]]
         t0 = time.time()
-        res = engine.synthesize(text, SynthesisParams(job.voice_id, job.speed, job.pitch, job.gain))
+        res = engine.synthesize(text, SynthesisParams(job.voice_id, job.speed, job.pitch, job.gain,
+                                                      extra={"emphasis": emph_ranges}))
         elapsed = time.time() - t0
         samples = finalise(res.samples, job.gain)
         if res.char_timings is not None:
@@ -214,6 +221,9 @@ class GenerationService(QObject):
             char_timings = []
         if char_timings:
             aligned = align_words(ranges, char_timings, res.duration)
+            if job.emphasis:
+                samples = emphasize_words(samples, res.sample_rate, aligned, set(job.emphasis),
+                                          job.emphasis_db, job.emphasis_pause_ms)
             timings = [[t.word_index, t.start_ms, t.end_ms, t.source] for t in aligned]
         else:
             timings = []  # engine without timing -> sentence-level highlight only

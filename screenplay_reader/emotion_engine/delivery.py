@@ -67,6 +67,24 @@ def delivery_for(emotion: Emotion | None) -> DeliveryStyle:
     return DELIVERY.get(emotion or Emotion.NEUTRAL, DELIVERY[Emotion.NEUTRAL])
 
 
+#: How strongly emotions are rendered (Settings > Expressiveness).
+EXPRESSIVENESS = {"subtle": 0.6, "normal": 1.0, "dramatic": 1.7}
+
+#: Word emphasis shaping per expressiveness: (extra loudness in dB, pause before word in ms)
+EMPHASIS_SHAPE = {"subtle": (2.0, 40), "normal": (3.5, 70), "dramatic": (5.0, 110)}
+
+
+def scale_style(style: DeliveryStyle, level: str) -> DeliveryStyle:
+    """Exaggerate (or soften) a delivery's deviation from neutral."""
+    f = EXPRESSIVENESS.get(level, 1.0)
+    if f == 1.0:
+        return style
+    speed = min(1.5, max(0.6, 1 + (style.speed - 1) * f))
+    pitch = min(1.25, max(0.8, 1 + (style.pitch - 1) * f))
+    gain = min(2.5, max(0.2, style.gain ** f))
+    return DeliveryStyle(speed, pitch, gain, style.final_punctuation, style.support, style.note)
+
+
 def apply_final_punctuation(says: list[str], style: DeliveryStyle) -> list[str]:
     """Return a copy of the per-word spoken strings with the sentence-final
     punctuation adjusted for the delivery style (a final '.' becomes '!' or '...')."""

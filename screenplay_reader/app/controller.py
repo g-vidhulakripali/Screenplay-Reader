@@ -13,13 +13,15 @@ manager), not on the UI, so it is unit-testable with fakes.
 from __future__ import annotations
 
 import itertools
+import zlib
 import logging
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ..character_manager import CharacterManager
-from ..emotion_engine import DELIVERY, Emotion, EmotionSource, apply_final_punctuation, delivery_for
+from ..emotion_engine import (DELIVERY, EMPHASIS_SHAPE, Emotion, EmotionSource,
+                              apply_final_punctuation, delivery_for, scale_style)
 from ..screenplay_parser.models import Script, Segment
 from ..speech_engine.registry import EngineRegistry
 from ..speech_engine.service import (PRIORITY_BACKGROUND, PRIORITY_LOOKAHEAD, PRIORITY_NOW,
@@ -69,6 +71,8 @@ class ReadingController(QObject):
         self.settings = settings
         self.player = player
         self.preview_player = preview_player or player
+        #: optional callable(segment_index, timings) -> effect overlays (sound design)
+        self.sfx_provider = None
         self.script: Script | None = None
         self.index = 0
         self.state = State.IDLE
@@ -134,13 +138,36 @@ class ReadingController(QObject):
         profile = self.characters.profile(seg.speaker)
         voice = self.characters.voice_for(seg.speaker, engine)
         emotion, _src = self.resolve_emotion(seg)
-        style = delivery_for(emotion) if self.settings.apply_emotion_delivery else DELIVERY[Emotion.NEUTRAL]
+        level = getattr(self.settings, "expressiveness", "normal")
+        if self.settings.apply_emotion_delivery:
+            style = scale_style(delivery_for(emotion), level)
+        else:
+            style = DELIVERY[Emotion.NEUTRAL]
         says = apply_final_punctuation([sw.say for sw in seg.words], style)
+        speed, pitch = style.speed, style.pitch
+        if seg.kind in ("narration", "scene") and level != "subtle":
+            # Storytelling variety: tiny, deterministic per-sentence variation
+            # so a long run of action lines doesn't sound like a monotone list,
+            # and short punchy lines ("BOOM!", "Silence.") are given weight.
+            h = zlib.crc32(seg.key.encode())
+            spread = 0.04 if level == "dramatic" else 0.025
+            pitch *= 1 + spread * (((h & 0xFF) / 255.0) - 0.5)
+            speed *= 1 + spread * ((((h >> 8) & 0xFF) / 255.0) - 0.5)
+            spoken = sum(1 for sw in seg.words if sw.say)
+            if spoken <= 4:
+                speed *= 0.88 if level == "dramatic" else 0.94
+        emphasis: tuple[int, ...] = ()
+        db, pause = 0.0, 0
+        if getattr(self.settings, "word_emphasis", True):
+            emphasis = tuple(k for k, sw in enumerate(seg.words) if sw.emphasis and sw.say)
+            if emphasis:
+                db, pause = EMPHASIS_SHAPE.get(level, EMPHASIS_SHAPE["normal"])
         return SynthesisJob(
             engine_id=engine.id, engine_version=engine.version, voice_id=voice, says=says,
-            speed=profile.speed * style.speed * self.settings.playback_speed,
-            pitch=profile.pitch * style.pitch, gain=style.gain,
-            tag=("segment", i), priority=priority)
+            speed=profile.speed * speed * self.settings.playback_speed,
+            pitch=profile.pitch * pitch, gain=style.gain,
+            tag=("segment", i), priority=priority,
+            emphasis=emphasis, emphasis_db=db, emphasis_pause_ms=pause)
 
     def request(self, i: int, priority: int) -> SegmentAudio | None:
         if not (0 <= i < len(self.segments)):
@@ -302,7 +329,16 @@ class ReadingController(QObject):
         self._current = audio
         self._set_word(-1)
         self.player.set_volume(self.settings.volume)
-        self.player.play_file(audio.audio.file)
+        overlays = None
+        if self.sfx_provider is not None:
+            try:
+                overlays = self.sfx_provider(self.index, audio.timings) or None
+            except Exception:  # sound design must never stop the reading
+                log.exception("sound effects failed")
+        if overlays:
+            self.player.play_file(audio.audio.file, overlays=overlays)
+        else:
+            self.player.play_file(audio.audio.file)
         self._set_state(State.PLAYING)
         self._tick.start()
         self._on_tick()
@@ -319,13 +355,31 @@ class ReadingController(QObject):
             return
         self._start(self.index + 1)
 
+    def gap_after(self, i: int) -> int:
+        """Pause before the next sentence. Dramatic pacing: scene changes and
+        speaker changes breathe longer than a speaker's consecutive sentences."""
+        gap = max(0, int(self.settings.sentence_gap_ms))
+        segs = self.segments
+        if not (0 <= i < len(segs) - 1):
+            return gap
+        cur, nxt = segs[i], segs[i + 1]
+        level = getattr(self.settings, "expressiveness", "normal")
+        f = {"subtle": 0.5, "normal": 1.0, "dramatic": 1.6}.get(level, 1.0)
+        extra = 0
+        if cur.kind == "scene" or nxt.kind == "scene" or nxt.scene_index != cur.scene_index:
+            extra += 450
+        elif cur.speaker != nxt.speaker:
+            extra += 180
+        if cur.display_text.rstrip("\"'").endswith(("!", "...", "…", "?")):
+            extra += 120
+        return gap + int(extra * f)
+
     def _on_player_finished(self) -> None:
         if self.state != State.PLAYING:
             return
         self._tick.stop()
         self._set_word(-1)
-        gap = max(0, int(self.settings.sentence_gap_ms))
-        self._gap_timer.start(gap)
+        self._gap_timer.start(self.gap_after(self.index))
 
     def _on_tick(self) -> None:
         if self.state != State.PLAYING or self._current is None:

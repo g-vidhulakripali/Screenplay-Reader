@@ -224,6 +224,57 @@ def test_narrator_default_emotion_applies_to_action(env):
     assert job.speed < 1.0 and job.gain < 1.0 and job.says[-1].endswith("...")
 
 
+def test_sound_effects_are_overlaid_at_play_time(env):
+    from screenplay_reader.sound_design import SoundDesigner
+    ctl, player, script = env["ctl"], env["player"], env["script"]
+    designer = SoundDesigner(env["settings"])
+    designer.set_script(script, ctl.resolve_emotion)
+    ctl.sfx_provider = designer.overlays
+    i = next(s.index for s in script.segments if s.speak_text == "Boom!")
+    ctl.jump_to(i, autoplay=True)
+    play_until_playing(env, i)
+    (fx, sr, at, gain), = player.overlays[-1]
+    assert len(fx) > sr and at >= 0  # boom placed at the spoken word
+    ctl.jump_to(i + 2, autoplay=True)  # a sentence without a sound cue
+    play_until_playing(env, i + 2)
+    assert player.overlays[-1] is None
+
+
+def test_emphasis_and_dramatic_delivery_in_jobs(env):
+    ctl, settings, script = env["ctl"], env["settings"], env["script"]
+    i = next(s.index for s in script.segments if s.display_text == "Then we have to go NOW.")
+    settings.expressiveness = "dramatic"
+    job = ctl.build_job(i, 0)
+    assert job.emphasis == (2, 5) and job.emphasis_db > 4 and job.emphasis_pause_ms > 0
+    settings.word_emphasis = False
+    assert ctl.build_job(i, 0).emphasis == ()
+    settings.word_emphasis = True
+    # short punchy action line is slowed down under dramatic delivery
+    boom = next(s.index for s in script.segments if s.speak_text == "Boom!")
+    settings.expressiveness = "normal"
+    normal = ctl.build_job(boom, 0)
+    settings.expressiveness = "dramatic"
+    dramatic = ctl.build_job(boom, 0)
+    assert dramatic.speed != normal.speed and dramatic.key != normal.key
+
+
+def test_dramatic_pauses(env):
+    ctl, settings, segs = env["ctl"], env["settings"], env["script"].segments
+    settings.sentence_gap_ms = 100
+    settings.expressiveness = "dramatic"
+    same = next(i for i in range(len(segs) - 1) if segs[i].speaker == segs[i + 1].speaker
+                and segs[i].kind == "dialogue" and segs[i].scene_index == segs[i + 1].scene_index
+                and not segs[i].display_text.endswith(("!", "?")))
+    change = next(i for i in range(len(segs) - 1) if segs[i].speaker != segs[i + 1].speaker
+                  and segs[i].scene_index == segs[i + 1].scene_index and segs[i + 1].kind != "scene"
+                  and not segs[i].display_text.endswith(("!", "?")))
+    scene = next(i for i in range(len(segs) - 1) if segs[i + 1].kind == "scene")
+    assert ctl.gap_after(same) == 100
+    assert 100 < ctl.gap_after(change) < ctl.gap_after(scene)
+    settings.expressiveness = "subtle"
+    assert ctl.gap_after(scene) < 500
+
+
 def test_narrator_has_own_voice(env):
     cm, fa = env["cm"], env["fa"]
     narr = cm.voice_for(NARRATOR, fa)
