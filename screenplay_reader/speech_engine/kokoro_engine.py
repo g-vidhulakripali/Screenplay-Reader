@@ -26,6 +26,7 @@ import numpy as np
 from ..app.paths import models_dir
 from dataclasses import replace
 
+from .pronunciation import PRONUNCIATION_VERSION, sound_spans
 from .base import (EngineCapabilities, EngineError, EngineUnavailable, SpeechEngine,
                    SynthesisParams, SynthesisResult, VoiceInfo, assign_ages)
 
@@ -65,18 +66,26 @@ _WORD_CORE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’-]*")
 
 
 def mark_stress(text: str, ranges: list[tuple[int, int]]) -> str:
-    """Wrap emphasised words in misaki's stress markup ``[word](+2)``.
+    """Add misaki markup: exact phonemes for spelled-out sounds ("Shhh" ->
+    ``[Shhh](/ʃːː/)``) and stress ``[word](+2)`` for emphasised words.
 
     Only the word core is wrapped (punctuation stays outside) so the G2P
-    tokens - and therefore Kokoro's word timestamps - keep the original text."""
-    out, pos = [], 0
+    tokens - and therefore Kokoro's word timestamps - keep the original text.
+    A sound's phonemes win over emphasis on the same word."""
+    marks: list[tuple[int, int, str]] = []
+    for a, b, ph in sound_spans(text):
+        marks.append((a, b, f"(/{ph}/)"))
     for a, b in sorted(ranges):
         m = _WORD_CORE.search(text, a, b)
-        if not m or m.start() < pos:
+        if m and not any(x < m.end() and m.start() < y for x, y, _ in marks):
+            marks.append((m.start(), m.end(), "(+2)"))
+    out, pos = [], 0
+    for a, b, tag in sorted(marks):
+        if a < pos:
             continue
-        out.append(text[pos:m.start()])
-        out.append(f"[{m.group(0)}](+2)")
-        pos = m.end()
+        out.append(text[pos:a])
+        out.append(f"[{text[a:b]}]{tag}")
+        pos = b
     out.append(text[pos:])
     return "".join(out)
 
@@ -116,7 +125,7 @@ def kokoro_dir() -> Path:
 class KokoroEngine(SpeechEngine):
     id = "kokoro"
     name = "Kokoro-82M (neural, offline)"
-    version = "kokoro-v1_0"
+    version = f"kokoro-v1_0-p{PRONUNCIATION_VERSION}"  # pronunciation changes refresh the cache
     preferred_narrators = PREFERRED_NARRATORS
     license = "Apache-2.0 (model weights and voices)"
     capabilities = EngineCapabilities(

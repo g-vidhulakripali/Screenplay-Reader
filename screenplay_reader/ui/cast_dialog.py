@@ -24,10 +24,13 @@ class CastDialog(QDialog):
         head = QLabel("Cast & Voices")
         head.setStyleSheet("font-size: 17pt; font-weight: 700;")
         lay.addWidget(head)
-        info = QLabel("Choose a voice for the narrator and every character before you start. "
+        info = QLabel("Voices were matched to how the script describes each character - "
+                      "gender from pronouns and words like 'boy' or 'QUEEN', age from '(40s)', "
+                      "'14', 'elderly'. Hover a name to see why. A '?' means the script never "
+                      "says - please check those. "
                       "Press the speaker button to hear a line in that voice. Voices are "
                       "grouped as female, male and gender-neutral. Picking a voice plays a "
-                      "sample of that character's line straight away; press Save voices to keep "
+                      "sample of that character's line straight away; press Save changes to keep "
                       "your choices or Reset to go back. You can change them later from the "
                       "Reader or Characters tab.",
                       objectName="muted")
@@ -70,10 +73,11 @@ class CastDialog(QDialog):
         self.start_requested.emit()
 
     def _close(self) -> None:
-        if self.table.pending:
+        if self.table.pending_count():
             answer = QMessageBox.question(
                 self, "Unsaved voice changes",
-                f"Save your {len(self.table.pending)} voice change(s) before closing?",
+                f"Save the voice / pitch changes for {self.table.pending_count()} character(s) "
+                "before closing?",
                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
             if answer == QMessageBox.Cancel:
                 return

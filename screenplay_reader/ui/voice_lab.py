@@ -13,14 +13,31 @@ from ..screenplay_parser.models import NARRATOR
 class VoiceLab(QDialog):
     preview = Signal(str, str, float, float)  # text, voice id, speed, pitch
     stop_preview = Signal()
-    apply_voice = Signal(str, str)  # speaker (or '*' for all characters), voice id
+    apply_voice = Signal(str, str, float, float)  # speaker ('*' = all), voice id, speed, pitch
 
-    def __init__(self, engine, characters: list[str], sample: str, parent=None):
+    def __init__(self, engine, characters: list[str], sample: str, parent=None,
+                 current=None, initial: str | None = None):
+        """``current(speaker) -> (voice id, speed, pitch)`` is what that
+        character uses now; picking them as the target loads those values."""
         super().__init__(parent)
         self.setWindowTitle(f"Voice Lab — {engine.name}")
-        self.resize(640, 560)
+        self.resize(660, 600)
         self.engine = engine
+        self._current = current
         lay = QVBoxLayout(self)
+
+        row = QHBoxLayout()
+        self.target = QComboBox()
+        self.target.addItem("Narrator", NARRATOR)
+        for c in characters:
+            self.target.addItem(c.title(), c)
+        row.addWidget(QLabel("<b>Character:</b>"))
+        row.addWidget(self.target, 1)
+        lay.addLayout(row)
+        lay.addWidget(QLabel("Pick the character first - their current voice, speed and pitch are "
+                             "loaded below. To keep the same voice and just make it deeper, lower "
+                             "Pitch and press Apply.", objectName="muted", wordWrap=True))
+
         lay.addWidget(QLabel("Sentence to compare:"))
         self.text = QPlainTextEdit(sample or "I thought you were gone. Where have you been?")
         self.text.setMaximumHeight(70)
@@ -36,6 +53,7 @@ class VoiceLab(QDialog):
         self.pitch.setSingleStep(0.02)
         self.pitch.setValue(1.0)
         self.pitch.setSuffix("×")
+        self.pitch.setToolTip("Below 1.00 = deeper, above = brighter. 0.90 is clearly lower.")
         self.gender = QComboBox()
         self.gender.addItems(["all", "female", "male", "neutral"])
         row.addWidget(QLabel("Speed"))
@@ -71,29 +89,36 @@ class VoiceLab(QDialog):
         lay.addLayout(row)
 
         row = QHBoxLayout()
-        self.target = QComboBox()
-        self.target.addItem("Narrator", NARRATOR)
-        for c in characters:
-            self.target.addItem(c.title(), c)
-        self.apply_btn = QPushButton("Apply to")
-        self.apply_all_btn = QPushButton("Apply to all characters")
+        self.apply_btn = QPushButton("Apply to character")
+        self.apply_btn.setObjectName("primary")
+        self.apply_btn.setToolTip("Gives the character chosen at the top the highlighted voice "
+                                  "AND the speed and pitch set above. Saved immediately.")
+        self.apply_all_btn = QPushButton("Apply voice to all characters")
         row.addWidget(self.apply_btn)
-        row.addWidget(self.target, 1)
+        row.addStretch(1)
         row.addWidget(self.apply_all_btn)
         lay.addLayout(row)
         self.status = QLabel("", objectName="muted")
+        self.status.setStyleSheet("color: #ffd28a;")
         lay.addWidget(self.status)
 
         self._queue: list[str] = []
         self._fill()
         self.gender.currentTextChanged.connect(lambda _t: self._fill())
+        self.target.currentIndexChanged.connect(lambda _i: self._load_target())
+        idx = self.target.findData(initial) if initial else -1
+        if idx >= 0:
+            self.target.setCurrentIndex(idx)  # loads via the signal
+        else:
+            self._load_target()
         self.table.cellDoubleClicked.connect(lambda r, _c: self._play([self._voice_at(r)]))
         self.play_btn.clicked.connect(lambda: self._play(self._selected()[:1]))
         self.compare_btn.clicked.connect(lambda: self._play(self._selected()))
         self.stop_btn.clicked.connect(self._stop)
         self.apply_btn.clicked.connect(self._apply)
         self.apply_all_btn.clicked.connect(lambda: self._selected() and
-                                           self.apply_voice.emit("*", self._selected()[0]))
+                                           self.apply_voice.emit("*", self._selected()[0],
+                                                                 self.speed.value(), self.pitch.value()))
 
     def _fill(self) -> None:
         g = self.gender.currentText()
@@ -105,6 +130,39 @@ class VoiceLab(QDialog):
                 it = QTableWidgetItem(val)
                 it.setData(Qt.UserRole, v.id)
                 self.table.setItem(r, c, it)
+        if hasattr(self, "target"):
+            self._select_voice(self._target_voice())
+
+    def _target_voice(self) -> str:
+        if self._current is None:
+            return ""
+        return self._current(self.target.currentData())[0] or ""
+
+    def _load_target(self) -> None:
+        """Show the chosen character's current voice (highlighted), speed and pitch."""
+        if self._current is None:
+            return
+        vid, speed, pitch = self._current(self.target.currentData())
+        self.speed.setValue(float(speed))
+        self.pitch.setValue(float(pitch))
+        self._select_voice(vid)
+        info = self.engine.voice_info(vid) if vid else None
+        self.status.setText(f"{self.target.currentText()} now: {info.name if info else 'no voice'}, "
+                            f"speed {speed:.2f}×, pitch {pitch:.2f}×")
+
+    def _select_voice(self, vid: str) -> None:
+        """Highlight (and bold) the character's current voice."""
+        self.table.clearSelection()
+        for r, v in enumerate(self._voices):
+            mine = v.id == vid
+            for c in range(self.table.columnCount()):
+                it = self.table.item(r, c)
+                f = it.font()
+                f.setBold(mine)
+                it.setFont(f)
+            if mine:
+                self.table.selectRow(r)
+                self.table.scrollToItem(self.table.item(r, 0))
 
     def _voice_at(self, r: int) -> str:
         return self._voices[r].id
@@ -114,7 +172,7 @@ class VoiceLab(QDialog):
         return [self._voices[r].id for r in rows]
 
     def _play(self, ids: list[str]) -> None:
-        ids = [i for i in ids if i]
+        ids = [i for i in ids if i] or [v for v in [self._target_voice()] if v]
         if not ids:
             self.status.setText("Select a voice first.")
             return
@@ -139,11 +197,15 @@ class VoiceLab(QDialog):
 
     def _apply(self) -> None:
         sel = self._selected()
-        if not sel:
+        vid = sel[0] if sel else self._target_voice()  # nothing highlighted: keep their voice
+        if not vid:
             self.status.setText("Select a voice first.")
             return
-        self.apply_voice.emit(self.target.currentData(), sel[0])
-        self.status.setText(f"Applied to {self.target.currentText()} (from the next sentence).")
+        self.apply_voice.emit(self.target.currentData(), vid, self.speed.value(), self.pitch.value())
+        info = self.engine.voice_info(vid)
+        self.status.setText(f"Saved for {self.target.currentText()}: {info.name if info else vid}, "
+                            f"speed {self.speed.value():.2f}× and pitch {self.pitch.value():.2f}× "
+                            "(from the next sentence).")
 
     def closeEvent(self, e) -> None:
         self._stop()

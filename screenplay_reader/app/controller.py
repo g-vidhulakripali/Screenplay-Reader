@@ -35,6 +35,10 @@ log = logging.getLogger(__name__)
 NARRATION_PACE = 1.08  # storytelling pace relative to the voice's natural rate
 NARRATION_MIN_SPEED = 0.95  # emotions never slow narration below this
 NARRATION_MIN_GAIN = 0.85  # ...or make it much quieter
+# Max pitch change an emotion may apply (the character's own pitch setting is
+# separate). Kokoro shifts pitch by resampling, which also moves the timbre.
+PITCH_DRIFT_RESAMPLED = 0.025
+PITCH_DRIFT_NATIVE = 0.06
 
 
 class State:
@@ -170,6 +174,13 @@ class ReadingController(QObject):
                 speed *= 1 + 0.5 * spread * ((((h >> 8) & 0xFF) / 255.0) - 0.5)
                 if sum(1 for sw in seg.words if sw.say) <= 2:  # "BOOM!", "Silence."
                     speed *= 0.95
+        # Voice identity must stay the same in every sentence: emotions and
+        # narration variety may only nudge pitch. With engines that shift pitch
+        # by resampling (Kokoro) larger shifts also change the timbre, so a
+        # character would suddenly sound like a different person.
+        native = getattr(engine.capabilities, "native_pitch", False)
+        limit = PITCH_DRIFT_NATIVE if native else PITCH_DRIFT_RESAMPLED
+        pitch = min(1 + limit, max(1 - limit, pitch))
         emphasis: tuple[int, ...] = ()
         db, pause = 0.0, 0
         if getattr(self.settings, "word_emphasis", True):

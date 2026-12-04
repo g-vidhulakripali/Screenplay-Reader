@@ -28,6 +28,7 @@ class AppSettings:
     music_volume: float = 0.08
     show_cast_on_open: bool = True  # Cast & Voices screen before reading
     show_side_panel: bool = True
+    online_voices_consent: bool = False  # user agreed to send text to the online engine
     settings_version: int = 2
     word_highlight: bool = True
     follow_playback: bool = True

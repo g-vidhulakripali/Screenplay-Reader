@@ -303,3 +303,33 @@ def test_narrator_has_own_voice(env):
     cm, fa = env["cm"], env["fa"]
     narr = cm.voice_for(NARRATOR, fa)
     assert narr not in {cm.voice_for(n, fa) for n in env["script"].characters}
+
+
+def test_each_character_keeps_one_voice_and_pitch(env):
+    """Emotions must never make a character sound like someone else: same voice
+    id in every sentence and pitch kept within a small band (Kokoro shifts pitch
+    by resampling, which also changes timbre)."""
+    from screenplay_reader.emotion_engine import Emotion
+    from screenplay_reader.speech_engine.base import EngineCapabilities
+    ctl, settings, script = env["ctl"], env["settings"], env["script"]
+    fa = env["fa"]
+    fa.capabilities = EngineCapabilities(word_timing=True, pitch=True, native_pitch=False)
+    settings.expressiveness = "dramatic"
+    strong = [Emotion.EXCITED, Emotion.SAD, Emotion.FEARFUL, Emotion.HAPPY, Emotion.SHOUTING]
+    touched = []
+    try:
+        for k, seg in enumerate(script.segments):  # give neighbouring sentences clashing emotions
+            if seg.kind == "dialogue":
+                seg.user_emotion = strong[k % len(strong)]
+                touched.append(seg)
+        by_speaker: dict[str, list] = {}
+        for i, seg in enumerate(script.segments):
+            by_speaker.setdefault(seg.speaker, []).append(ctl.build_job(i, 0))
+        for speaker, jobs in by_speaker.items():
+            assert len({j.voice_id for j in jobs}) == 1, speaker
+            pitches = [j.pitch for j in jobs]
+            assert max(pitches) / min(pitches) <= 1.025 / 0.975 + 1e-9, (speaker, min(pitches), max(pitches))
+    finally:
+        for seg in touched:
+            seg.user_emotion = None
+        del fa.capabilities  # back to the class default

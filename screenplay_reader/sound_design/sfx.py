@@ -190,12 +190,76 @@ def _crack() -> np.ndarray:
                           + 0.4 * spectral(white(n, 81), hi=600) * env(n, 0.001, 0.08)), 0.0005, 0.1)
 
 
+def _bell(f0: float, decay: float = 1.4, seed: int = 90) -> np.ndarray:
+    """Struck bell: inharmonic partials (bell ratios) with individual decays."""
+    n = secs(decay * 1.6)
+    out = np.zeros(n, np.float32)
+    for k, (ratio, amp) in enumerate(((1.0, 1.0), (2.76, 0.55), (5.40, 0.3), (8.93, 0.15),
+                                      (0.5, 0.25))):
+        out += amp * tone(f0 * ratio, n) * env(n, 0.002, decay / (1 + 0.6 * k))
+    strike = spectral(white(n, seed), lo=2000, hi=9000) * env(n, 0.0005, 0.01) * 0.3
+    return fade(normalize(out + strike, 0.75), 0.001, 0.2)
+
+
+def _ding() -> np.ndarray:
+    return _bell(1318.5, 1.2)  # E6
+
+
+def _dong() -> np.ndarray:
+    return _bell(659.3, 1.8)  # E5
+
+
+def _doorbell() -> np.ndarray:
+    out = np.zeros(secs(2.4), np.float32)
+    place(out, _bell(830.6, 1.0), 0)  # G#5
+    place(out, _bell(659.3, 1.4), secs(0.55))  # E5
+    return normalize(out, 0.75)
+
+
+def _clang(seed=95) -> np.ndarray:
+    n = secs(1.3)
+    out = np.zeros(n, np.float32)
+    for ratio, amp in ((1.0, 1.0), (1.59, 0.8), (2.14, 0.6), (2.30, 0.5), (2.65, 0.4), (3.91, 0.3)):
+        out += amp * tone(410 * ratio, n) * env(n, 0.001, 0.35)
+    hit = spectral(white(n, seed), lo=800, hi=8000) * env(n, 0.0005, 0.02)
+    return fade(normalize(out + 0.8 * normalize(hit), 0.85), 0.0005, 0.25)
+
+
+def _roar(seed=96) -> np.ndarray:
+    n = secs(1.8)
+    growl = tone(70 + 15 * np.sin(np.linspace(0, 9, n)), n, "saw")
+    growl = spectral(growl, hi=700) * (0.6 + 0.4 * np.abs(spectral(white(n, seed), hi=30)) * 5).clip(0, 1.3)
+    breath = spectral(white(n, seed + 1), lo=200, hi=2500) * 0.4
+    shape = env(n, 0.15, 0.9, hold=0.4)
+    return fade(normalize((normalize(growl) + breath) * shape, 0.85), 0.05, 0.4)
+
+
+def _hum() -> np.ndarray:
+    n = secs(1.6)
+    x = tone(120, n) + 0.5 * tone(240, n) + 0.25 * tone(360, n)
+    return fade(normalize(x * (0.85 + 0.15 * tone(3, n)), 0.45), 0.2, 0.4)
+
+
+def _vroom() -> np.ndarray:
+    n = secs(1.8)
+    f = np.concatenate([np.linspace(45, 120, n // 2), np.linspace(120, 90, n - n // 2)])
+    x = spectral(tone(f, n, "saw") + 0.5 * tone(f * 2, n, "square"), hi=1500)
+    return fade(normalize(x * env(n, 0.1, 1.2, hold=0.6), 0.8), 0.05, 0.4)
+
+
+def _zap() -> np.ndarray:
+    n = secs(0.45)
+    x = tone(np.geomspace(3200, 180, n), n, "square") * env(n, 0.002, 0.15)
+    return fade(normalize(spectral(x, hi=6000) + 0.3 * spectral(white(n, 97), lo=2000) * env(n, 0.001, 0.05), 0.6), 0.001, 0.05)
+
+
 GENERATORS: dict[str, Callable[[], np.ndarray]] = {
     "boom": _boom, "bang": _bang, "shots": _shots, "crash": _crash, "thud": _thud,
     "knock": _knock, "slam": _slam, "creak": _creak, "ring": _ring, "beep": _beep,
     "thunder": _thunder, "splash": _splash, "footsteps": _footsteps, "horn": _horn,
     "siren": _siren, "whoosh": _whoosh, "heartbeat": _heartbeat, "tick": _tick,
-    "buzz": _buzz, "click": _click, "crack": _crack,
+    "buzz": _buzz, "click": _click, "crack": _crack, "ding": _ding, "dong": _dong,
+    "doorbell": _doorbell, "clang": _clang, "roar": _roar, "hum": _hum, "vroom": _vroom, "zap": _zap,
 }
 
 DESCRIPTIONS = {
@@ -205,7 +269,9 @@ DESCRIPTIONS = {
     "beep": "electronic beeps", "thunder": "thunderclap and rumble", "splash": "water splash",
     "footsteps": "footsteps", "horn": "ship or car horn", "siren": "siren",
     "whoosh": "whoosh", "heartbeat": "heartbeat", "tick": "clock ticking", "buzz": "buzzer",
-    "click": "click", "crack": "sharp crack / snap",
+    "click": "click", "crack": "sharp crack / snap", "ding": "small bell (ding)",
+    "dong": "deep bell (dong)", "doorbell": "doorbell (ding-dong)", "clang": "metal clang / clash",
+    "roar": "roar / growl", "hum": "electric hum", "vroom": "engine revving", "zap": "electric zap",
 }
 
 

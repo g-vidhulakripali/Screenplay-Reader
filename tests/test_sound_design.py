@@ -30,10 +30,56 @@ def seg(text, kind="narration"):
     ("The car explodes in a fireball.", ["boom"]),
     ("Somewhere, a phone rings.", ["ring"]),
     ("Outside, a ship's horn sounds in the distance.", ["horn"]),
-    ("The door SLAMS. BANG! BANG!", ["slam", "bang"]),  # one per effect, max two
+    ("The door SLAMS. BANG! BANG!", ["slam", "bang", "bang"]),  # repeated word plays per word
+    ("DING DING.", ["ding", "ding"]),
+    ("The bell rings.", ["ding"]),
+    ("The doorbell rings.", ["doorbell"]),  # one doorbell, not two
+    ("The phone rings.", ["ring"]),
+    ("CLANG. The baton hits the floor.", ["clang"]),
+    ("Steel CLASHES as Justin blocks.", ["clang"]),
+    ("The beast ROARS.", ["roar"]),
+    ("DING-DONG.", ["doorbell"]),
     ("She wears two silver rings.", []),  # ambiguous lower-case word: no effect
-    ("He hears a boom in the distance.", []),  # lower-case 'boom' needs CAPS
+    ("He hears a boom in the distance.", ["boom"]),  # the sentence is about hearing it
     ("Footsteps on the stairs.", ["footsteps"]),
+    # judged per sentence: mentioned is not the same as heard
+    ("He splashes cold water on his face.", []),
+    ("A body splashes into the river.", ["splash"]),
+    ("She knocks on the door.", ["knock"]),
+    ("He knocks over a cup.", []),
+    ("The door slams.", ["slam"]),
+    ("He slams on the brakes.", []),
+    ("A loud knock at the door.", ["knock"]),
+    ("His footsteps are quiet.", []),
+    ("That rings true.", []),
+    ("Their ideas clash with his plans.", []),
+    ("The crowd roars with laughter.", []),
+    ("He takes a shot of whiskey.", []),
+    ("A deep boom echoes across the valley.", ["boom"]),
+    ("At the center: a caged ANIMAL FIGHTING RING.", []),  # an arena, not a phone
+    ("BACK IN THE RING —", []),
+    ("RING! RING!", ["ring", "ring"]),
+    ("Time SNAPS back.", []),  # figurative, even in capitals
+    ("His eyes SNAP OPEN — glowing red.", []),
+    ("Bones SNAP.", ["crack"]),
+    ("Justin exhales, turns, and SMASHES Marcus in the temple.", ["thud"]),  # a body, not glass
+    ("He SMASHES the window.", ["crash"]),
+    ("The docks roar back to life.", []),
+    # "SHOT(S)" only means gunfire when the sentence is about guns
+    ("THEM SCREEN SHOTS.", []),
+    ("He takes SCREEN SHOTS of the files.", []),
+    ("A MUG SHOT of Antonio.", []),
+    ("WIDE SHOT of the city.", []),
+    ("TWO SHOT on Maya and Eli.", []),
+    ("She downs three SHOTS of tequila.", []),
+    ("The BOOM mic dips into frame.", []),
+    ("It started with the BIG BANG.", []),
+    ("SHOTS!", ["shots"]),
+    ("Two SHOTS.", ["shots"]),
+    ("SHOTS RING OUT.", ["shots"]),
+    ("The guard fires two SHOTS.", ["shots"]),
+    ("A SHOT echoes through the warehouse.", ["bang"]),
+    ("He fires a warning SHOT.", ["bang"]),
 ])
 def test_sound_cues(text, expected):
     assert [c.effect for c in find_cues(seg(text))] == expected
@@ -190,3 +236,27 @@ def test_new_direction_words():
     assert emotion_from_direction("(pleading)") == Emotion.FEARFUL
     assert emotion_from_direction("(tired)") == Emotion.SAD
     assert emotion_from_direction("(surprised)") == Emotion.EXCITED
+
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Shhh. Not now.", "[Shhh](/ʃːː/). Not now."),
+    ("Sh! Zzzzz.", "[Sh](/ʃː/)! [Zzzzz](/zːː/)."),
+    ("Grr, hmph, pfft.", "[Grr](/ɡɹːː/), [hmph](/hˈʌmf/), [pfft](/pfːt/)."),
+    ("She shushes him. Shoo!", "She shushes him. Shoo!"),  # real words untouched
+])
+def test_spelled_out_sounds_get_real_pronunciation(text, expected):
+    assert mark_stress(text, []) == expected
+
+
+def test_sound_pronunciation_wins_over_emphasis():
+    assert mark_stress("I said SHHH!", [(7, 12)]) == "I said [SHHH](/ʃːː/)!"
+
+
+def test_no_control_characters_in_source():
+    """Guards against regex word boundaries (\b) being written as backspace characters."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    bad = [str(p) for p in list((root / "screenplay_reader").rglob("*.py")) + list((root / "tests").rglob("*.py"))
+           if "\x08" in p.read_text(encoding="utf-8")]
+    assert bad == []

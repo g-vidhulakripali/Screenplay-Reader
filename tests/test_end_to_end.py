@@ -4,6 +4,7 @@ play -> sentence + word highlighting -> pause/resume/replay -> engine switch
 import os
 import socket
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton
 
 import pytest
@@ -332,5 +333,157 @@ def test_inspector_correction_persists(qapp, tmp_path, sample_pdf):
         assert wait_until(qapp, lambda: win.script is not None, 30)
         assert "Maya grabs the radio handset." not in [s.speak_text for s in win.script.segments]
         assert win.script.block_by_id(block.id).overridden
+    finally:
+        _close(win, db, svc)
+
+
+def test_select_and_copy_text_from_pdf(qapp, tmp_path, sample_pdf):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtTest import QTest
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        canvas = win.pdf_view.canvas
+        seg = next(s for s in win.script.segments if s.display_text == "We cannot see the shore.")
+        first, last = seg.words[0].word, seg.words[-1].word
+
+        def pt(w):
+            r = canvas.map_rect(w.page, w.rect)
+            return QPoint(int(r.center().x()), int(r.center().y()))
+        before = win.controller.index
+        QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, pt(first))
+        QTest.mouseMove(canvas, pt(last))
+        QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, pt(last))
+        # the PDF wraps this line after "We"; the copy keeps the page's line break
+        assert " ".join(canvas.selected_text().split()) == "We cannot see the shore."
+        assert win.controller.index == before  # dragging selects, it does not jump
+        win.act_copy.trigger()  # Ctrl+C
+        assert QGuiApplication.clipboard().text() == canvas.selected_text()
+        assert "Copied 24 characters" in win.banner.text()
+        win.act_unselect.trigger()  # Esc
+        assert not canvas.has_selection()
+        # selection across lines keeps the PDF's line breaks
+        two = [w for w in canvas._words if w.text in ("Gone?",)][:1]
+        if two:
+            start = two[0]
+            end = next(w for w in canvas._words if w.index > start.index and w.text == "years.")
+            QTest.mousePress(canvas, Qt.LeftButton, Qt.NoModifier, pt(start))
+            QTest.mouseMove(canvas, pt(end))
+            QTest.mouseRelease(canvas, Qt.LeftButton, Qt.NoModifier, pt(end))
+            assert "\n" in canvas.selected_text() and canvas.selected_text().endswith("years.")
+        # a plain click still jumps to the sentence
+        QTest.mouseClick(canvas, Qt.LeftButton, Qt.NoModifier, pt(first))
+        assert win.controller.index == seg.index and not canvas.has_selection()
+        # shortcuts are visible on screen
+        assert "Space" in win.transport.keys_hint.text() and "F1" in win.transport.keys_hint.text()
+    finally:
+        _close(win, db, svc)
+
+
+def test_voice_lab_applies_voice_speed_and_pitch(qapp, tmp_path, sample_pdf):
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        win.open_voice_lab()
+        lab = win._voice_lab
+        lab.target.setCurrentIndex(lab.target.findData("MAYA"))
+        own = win.characters.voice_for("MAYA", win.engine)
+        assert lab._selected() == [own]  # picking the character highlights their voice
+        # same voice, only deeper: nothing else to choose
+        lab.pitch.setValue(0.9)
+        lab.table.clearSelection()
+        lab.apply_btn.click()
+        assert win.characters.voice_for("MAYA", win.engine) == own
+        assert win.characters.profile("MAYA").pitch == 0.9
+        t = win.chars_panel.table
+        assert t.cellWidget(t.names.index("MAYA"), t._col["Pitch"]).value() == 0.9
+        rc = win.reader.cast
+        assert rc.cellWidget(rc.names.index("MAYA"), rc._col["Pitch"]).value() == 0.9
+        lab.target.setCurrentIndex(0)
+        lab.target.setCurrentIndex(lab.target.findData("MAYA"))
+        assert lab.pitch.value() == 0.9  # re-opening the character shows what was saved
+
+        lab.speed.setValue(1.2)
+        lab.pitch.setValue(1.15)
+        lab.table.selectRow(0)
+        vid = lab._selected()[0]
+        lab.apply_btn.click()
+        prof = win.characters.profile("MAYA")
+        assert win.characters.voice_for("MAYA", win.engine) == vid
+        assert (prof.speed, prof.pitch) == (1.2, 1.15)
+        seg = next(i for i, s in enumerate(win.script.segments) if s.speaker == "MAYA")
+        job = win.controller.build_job(seg, 0)
+        assert job.voice_id == vid and abs(job.pitch / 1.15 - 1) <= 0.07  # applied to the real reading
+        t = win.chars_panel.table
+        row = t.names.index("MAYA")
+        assert t.cellWidget(row, t._col["Pitch"]).value() == 1.15  # visible in the cast list
+        assert "pitch 1.15" in lab.status.text()
+        lab.close()
+    finally:
+        _close(win, db, svc)
+
+
+def test_cast_pitch_is_pending_until_saved(qapp, tmp_path, sample_pdf):
+    """Pitch in the cast list: arrow clicks count, a sample plays at the new
+    pitch, Save applies it to the reading and every list, Reset undoes it."""
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        t = win.chars_panel.table
+        row = t.names.index("MAYA")
+        spin = t.cellWidget(row, t._col["Pitch"])
+        tried = []
+        t.voice_tried.connect(lambda n, v: tried.append(n))
+        spin.stepDown()  # an arrow click - no Enter needed
+        spin.stepDown()
+        assert abs(spin.value() - 0.96) < 1e-9
+        assert win.characters.profile("MAYA").pitch == 1.0  # not applied yet
+        assert t.pending_count() == 1 and "●" in t.item(row, 0).text()
+        assert t.tune_for("MAYA") == (1.0, 0.96)
+        assert wait_until(qapp, lambda: tried == ["MAYA"], 5)  # one sample after the clicks
+        t.reset()
+        assert spin.value() == 1.0 and t.pending_count() == 0
+        spin.setValue(0.88)
+        t.save()
+        assert win.characters.profile("MAYA").pitch == 0.88 and t.pending_count() == 0
+        rc = win.reader.cast
+        assert rc.cellWidget(rc.names.index("MAYA"), rc._col["Pitch"]).value() == 0.88
+        seg = next(i for i, s in enumerate(win.script.segments) if s.speaker == "MAYA")
+        assert abs(win.controller.build_job(seg, 0).pitch / 0.88 - 1) <= 0.07
+        saved = db.get_document(win.fingerprint)
+        assert saved["characters"]["characters"]["MAYA"]["pitch"] == 0.88  # survives a restart
+    finally:
+        _close(win, db, svc)
+
+
+def test_cast_list_shows_casting_and_recasts_on_gender_or_age(qapp, tmp_path, sample_pdf):
+    win, db, svc, _ = _make_window("sapi", tmp_path)
+    try:
+        win.open_file(sample_pdf)
+        assert wait_until(qapp, lambda: win.script is not None, 30)
+        t = win.chars_panel.table
+        genders = {v.id: v.gender for v in win.engine.list_voices()}
+        # described characters got matching voices; the reason is on the name
+        assert genders[win.characters.voice_for("ELI", win.engine)] == "male"
+        assert genders[win.characters.voice_for("MAYA", win.engine)] == "female"
+        eli = t.names.index("ELI")
+        assert t.cellWidget(eli, t._col["Age"]).currentText() == "older"
+        assert "60s" in t.item(eli, 0).toolTip()
+        # never described -> flagged with '?'
+        ok = t.names.index("DR. OKAFOR")
+        assert t.item(ok, 0).text().endswith("?")
+        # the user says Dr. Okafor is a woman: a female voice is picked and played
+        tried = []
+        t.voice_tried.connect(lambda n, v: tried.append((n, v)))
+        t.cellWidget(ok, t._col["Presentation"]).setCurrentText("female")
+        assert tried and genders[tried[-1][1]] == "female"
+        assert not t.item(ok, 0).text().endswith("?")
+        t.save()
+        assert genders[win.characters.voice_for("DR. OKAFOR", win.engine)] == "female"
+        assert win.characters.profile("DR. OKAFOR").presentation_source == "user"
     finally:
         _close(win, db, svc)

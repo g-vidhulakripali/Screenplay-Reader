@@ -204,6 +204,15 @@ class MainWindow(QMainWindow):
         act_quit.triggered.connect(self.close)
         m.addAction(act_quit)
 
+        m = mb.addMenu("&Edit")
+        self.act_copy = QAction("Copy selected text", self, shortcut=QKeySequence.Copy)
+        self.act_copy.triggered.connect(self._copy_selection)
+        self.act_unselect = QAction("Clear selection", self, shortcut=QKeySequence(Qt.Key_Escape))
+        self.act_unselect.triggered.connect(self.pdf_view.canvas.clear_selection)
+        for a in (self.act_copy, self.act_unselect):
+            m.addAction(a)
+            self.addAction(a)
+
         m = mb.addMenu("&Playback")
         self.act_play = QAction("Play / Pause", self, shortcut=QKeySequence(Qt.Key_Space))
         self.act_stop = QAction("Stop", self, shortcut=QKeySequence("Ctrl+."))
@@ -243,6 +252,10 @@ class MainWindow(QMainWindow):
             m.addAction(a)
 
         m = mb.addMenu("&Help")
+        a_keys = QAction("Keyboard shortcuts", self, shortcut=QKeySequence(Qt.Key_F1))
+        a_keys.triggered.connect(self.show_shortcuts)
+        m.addAction(a_keys)
+        self.addAction(a_keys)
         a_about = QAction("About / licences", self)
         a_about.triggered.connect(self._about)
         m.addAction(a_about)
@@ -289,6 +302,9 @@ class MainWindow(QMainWindow):
         self.designer.plan_changed.connect(self.reader.sound_label.setText)
 
         self.pdf_view.canvas.clicked.connect(self._on_pdf_click)
+        self.pdf_view.canvas.read_from.connect(self._read_from_word)
+        self.pdf_view.canvas.copied.connect(
+            lambda n: self.show_message("info", f"Copied {n} characters to the clipboard.", 3000))
         self.pdf_view.page_changed.connect(self._on_view_page)
         self.page_spin.valueChanged.connect(lambda v: self.pdf_view.go_to_page(v - 1))
         self.zoom_in_btn.clicked.connect(lambda: self._zoom(1.15))
@@ -359,6 +375,24 @@ class MainWindow(QMainWindow):
         if eid == self.settings.engine_id:
             return
         engine = self.registry.get(eid)
+        if eid == "edge" and not self.settings.online_voices_consent:
+            answer = QMessageBox.question(
+                self, "Use online voices?",
+                "Microsoft Edge voices are free and need no account, but they work ONLINE:\n\n"
+                "• the text of each sentence is sent to Microsoft's read-aloud service,\n"
+                "• an internet connection is needed while new sentences are generated,\n"
+                "• it is an unofficial use of Edge's Read Aloud, so it may stop working.\n\n"
+                "Kokoro remains available for fully offline, private reading.\n\n"
+                "Send screenplay text to Microsoft to use these voices?")
+            if answer != QMessageBox.Yes:
+                self.settings_panel.select_engine(self.settings.engine_id)
+                return
+            self.settings.online_voices_consent = True
+        if eid == "edge" and not engine.list_voices():
+            self.show_message("error", "Could not reach Microsoft's online voice service to get "
+                                       "its voice list. Check your internet connection.")
+            self.settings_panel.select_engine(self.settings.engine_id)
+            return
         ok, why = engine.availability()
         if not ok:
             self.show_message("error", why)
@@ -480,7 +514,7 @@ class MainWindow(QMainWindow):
             start_index = 0
             if anchor is not None and self._seg_first_words:
                 start_index = max(0, bisect.bisect_right(self._seg_first_words, anchor) - 1)
-        hints = {n: c.pronoun_hint for n, c in script.characters.items()}
+        hints = {n: c.casting_hint for n, c in script.characters.items()}
         self.characters.ensure_characters(hints)
         if self.engine is not None and self.engine.availability()[0]:
             self.characters.assign_voices(self.engine, self._character_order(), only_missing=True)
@@ -517,6 +551,7 @@ class MainWindow(QMainWindow):
         self._words_by_page = {}
         for p in self.pages:
             self._words_by_page[p.page] = [w for ln in p.lines for w in ln.words]
+        self.pdf_view.canvas.set_words([w for ws in self._words_by_page.values() for w in ws])
 
     def _character_order(self) -> list[str]:
         if not self.script:
@@ -633,6 +668,20 @@ class MainWindow(QMainWindow):
                                           "read aloud. Jumping to the next readable sentence.")
         self.controller.jump_to(seg)
 
+    def _copy_selection(self) -> None:
+        if not self.pdf_view.canvas.copy_selection():
+            self.show_message("info", "Drag across the text in the PDF to select it, then press "
+                                      "Ctrl+C (or right-click > Copy).", 5000)
+
+    def _read_from_word(self, word_index: int) -> None:
+        if not self.script or not self._seg_first_words:
+            return
+        seg = self._word_to_seg.get(word_index)
+        if seg is None:
+            seg = min(len(self._seg_first_words) - 1,
+                      bisect.bisect_left(self._seg_first_words, word_index))
+        self.controller.jump_to(seg, autoplay=True)
+
     def _on_view_page(self, page: int) -> None:
         self.page_spin.blockSignals(True)
         self.page_spin.setValue(page + 1)
@@ -699,6 +748,8 @@ class MainWindow(QMainWindow):
     def _on_cast_profile(self, speaker: str) -> None:
         self._save_characters()
         self.controller.invalidate()
+        for t in self._cast_tables():  # show the saved speed / pitch in every cast list
+            t.sync_tune(speaker)
 
     def _set_voice(self, speaker: str, vid: str) -> None:
         self._on_cast_voice(speaker, vid)
@@ -764,7 +815,6 @@ class MainWindow(QMainWindow):
         if not self.script:
             return
         counts = {n: c.line_count for n, c in self.script.characters.items()}
-        hints = {n: c.pronoun_hint for n, c in self.script.characters.items()}
         for t in self._cast_tables():
             t.populate(self.characters, counts, self.engine)
         self._update_reader(self.controller.current_word)
@@ -795,8 +845,12 @@ class MainWindow(QMainWindow):
         if not self.engine or not vid:
             return
         prof = self.characters.profile(speaker)
+        speed, pitch = prof.speed, prof.pitch
+        src = self.sender()
+        if src is not None and hasattr(src, "tune_for"):
+            speed, pitch = src.tune_for(speaker)  # the unsaved speed / pitch being tried
         self.controller.stop_preview()
-        self.controller.preview(self._sample_says(speaker), self.engine.id, vid, prof.speed, prof.pitch)
+        self.controller.preview(self._sample_says(speaker), self.engine.id, vid, speed, pitch)
 
     def _rename_character(self, speaker: str) -> None:
         if speaker == NARRATOR or not self.script:
@@ -836,7 +890,13 @@ class MainWindow(QMainWindow):
         seg = self.controller.current_segment
         sample = seg.speak_text if seg else ""
         names = self._character_order()
-        lab = VoiceLab(self.engine, names, sample, self)
+
+        def current(speaker: str):
+            prof = self.characters.profile(speaker)
+            return self.characters.voice_for(speaker, self.engine), prof.speed, prof.pitch
+
+        initial = self.chars_panel.table.selected_speaker() or (seg.speaker if seg else None)
+        lab = VoiceLab(self.engine, names, sample, self, current=current, initial=initial)
         lab.preview.connect(lambda text, vid, sp, pt: self.controller.preview(
             text.split(), self.engine.id, vid, sp, pt))
         lab.stop_preview.connect(self.controller.stop_preview)
@@ -845,12 +905,17 @@ class MainWindow(QMainWindow):
         lab.finished.connect(lambda _r: setattr(self, "_voice_lab", None))
         lab.show()
 
-    def _lab_apply(self, speaker: str, vid: str) -> None:
-        if speaker == "*":
-            self.characters.apply_voice_to_all(self.engine.id, vid)
-            self._on_character_changed("*")
-        else:
-            self._set_voice(speaker, vid)
+    def _lab_apply(self, speaker: str, vid: str, speed: float = 1.0, pitch: float = 1.0) -> None:
+        """Voice Lab 'Apply': the voice AND the speed/pitch tried in the lab."""
+        if not self.engine:
+            return
+        targets = list(self.characters.profiles) if speaker == "*" else [speaker]
+        for name in targets:
+            prof = self.characters.profile(name)
+            if vid:  # empty = keep the character's own voice, change only speed / pitch
+                self.characters.set_voice(name, self.engine.id, vid)
+            prof.speed, prof.pitch = float(speed), float(pitch)
+        self._on_character_changed(speaker)  # saves, regenerates from the next sentence, refreshes lists
 
     def _on_preview_finished(self) -> None:
         if self._voice_lab is not None:
@@ -978,6 +1043,28 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda _c=False, p=path: self.open_file(p))
         if not self.recent_menu.actions():
             self.recent_menu.addAction("(none)").setEnabled(False)
+
+    SHORTCUTS = [
+        ("Space", "Play / pause"), ("→  /  ←", "Next / previous sentence"),
+        ("R", "Repeat the current sentence"), ("Ctrl + .", "Stop"),
+        ("Ctrl + O", "Open a screenplay"), ("Ctrl + C", "Copy the text selected in the PDF"),
+        ("Esc", "Clear the PDF text selection"), ("Ctrl + B", "Show / hide the right-hand panel"),
+        ("Ctrl + L", "Voice Lab (compare voices)"), ("Ctrl + I", "Script Inspector"),
+        ("Ctrl + +  /  Ctrl + −", "Zoom in / out"), ("Ctrl + 0", "Fit page width"),
+        ("F1", "This list"), ("Ctrl + Q", "Quit"),
+        ("Mouse: click a word", "Jump to that sentence"),
+        ("Mouse: drag over text", "Select text to copy (double-click selects a line)"),
+        ("Mouse: right-click", "Copy, copy page text, read from here"),
+    ]
+
+    def show_shortcuts(self) -> None:
+        rows = "".join(f"<tr><td style='padding:3px 18px 3px 0'><b>{k}</b></td><td>{v}</td></tr>"
+                       for k, v in self.SHORTCUTS)
+        box = QMessageBox(self)
+        box.setWindowTitle("Keyboard shortcuts")
+        box.setTextFormat(Qt.RichText)
+        box.setText(f"<table>{rows}</table>")
+        box.exec()
 
     def _about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}", (

@@ -20,9 +20,15 @@ def _sapi(device: str) -> SpeechEngine:
     return SapiEngine()
 
 
+def _edge(device: str) -> SpeechEngine:
+    from .edge_engine import EdgeEngine
+    return EdgeEngine()
+
+
 FACTORIES: dict[str, tuple[str, Callable[[str], SpeechEngine]]] = {
     "kokoro": ("Kokoro-82M (neural, offline)", _kokoro),
     "sapi": ("Windows SAPI (built-in, lightweight)", _sapi),
+    "edge": ("Microsoft Edge voices (online, free)", _edge),
 }
 
 

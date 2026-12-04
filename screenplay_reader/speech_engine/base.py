@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 
-AGE_ORDER = {"younger": 0, "adult": 1, "mature": 2, "older": 3, "": 1}
+AGE_ORDER = {"child": -1, "younger": 0, "adult": 1, "mature": 2, "older": 3, "": 1}
 
 
 def assign_ages(voices: list["VoiceInfo"], overrides: dict[str, str] | None = None) -> list["VoiceInfo"]:

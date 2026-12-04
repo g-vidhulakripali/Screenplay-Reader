@@ -4,7 +4,7 @@ right-hand panel is hidden."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSlider, QStyle, QToolButton
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSlider, QStyle, QToolButton, QVBoxLayout, QWidget
 
 
 def _tool(icon, tip: str, text: str = "") -> QToolButton:
@@ -51,15 +51,28 @@ class TransportBar(QFrame):
         row.addWidget(self.speed_val)
         row.addStretch(1)
 
-        self.prev_btn = _tool(st.standardIcon(QStyle.SP_MediaSkipBackward), "Previous sentence (Left)")
-        self.repeat_btn = _tool(st.standardIcon(QStyle.SP_BrowserReload), "Repeat sentence (R)")
-        self.play_btn = _tool(st.standardIcon(QStyle.SP_MediaPlay), "Play / pause (Space)", "Play")
+        self.prev_btn = _tool(st.standardIcon(QStyle.SP_MediaSkipBackward), "Previous sentence  [←]")
+        self.repeat_btn = _tool(st.standardIcon(QStyle.SP_BrowserReload), "Repeat sentence  [R]")
+        self.play_btn = _tool(st.standardIcon(QStyle.SP_MediaPlay), "Play / pause  [Space]", "Play")
         self.play_btn.setObjectName("primary")
         self.play_btn.setMinimumWidth(130)
-        self.stop_btn = _tool(st.standardIcon(QStyle.SP_MediaStop), "Stop")
-        self.next_btn = _tool(st.standardIcon(QStyle.SP_MediaSkipForward), "Next sentence (Right)")
+        self.stop_btn = _tool(st.standardIcon(QStyle.SP_MediaStop), "Stop  [Ctrl+.]")
+        self.next_btn = _tool(st.standardIcon(QStyle.SP_MediaSkipForward), "Next sentence  [→]")
+        center = QWidget()
+        cv = QVBoxLayout(center)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.setSpacing(2)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(8)
         for b in (self.prev_btn, self.repeat_btn, self.play_btn, self.stop_btn, self.next_btn):
-            row.addWidget(b)
+            buttons.addWidget(b)
+        cv.addLayout(buttons)
+        self.keys_hint = QLabel("Space play/pause  ·  ← → sentence  ·  R repeat  ·  Ctrl+. stop  ·  "
+                                "Ctrl+C copy  ·  Ctrl+B panel  ·  F1 all shortcuts")
+        self.keys_hint.setAlignment(Qt.AlignCenter)
+        self.keys_hint.setStyleSheet("color: #9aa3b2; font-size: 8.5pt;")
+        cv.addWidget(self.keys_hint)
+        row.addWidget(center)
         row.addStretch(1)
 
         self.volume = QSlider(Qt.Horizontal)

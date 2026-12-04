@@ -23,7 +23,7 @@ Everything runs on your computer. There are no accounts, no cloud services and n
   It removes page numbers, repeated headers and footers, `(MORE)`/`(CONT'D)` markers and scene numbers. Sentences broken by a page break are joined back together.
 - **Rules that adapt to the layout.** The parser learns each PDF's own margins and line spacing. It falls back to text rules when a PDF has no indentation at all.
 - **Script Inspector.** Every block the parser found is listed, including text it decided not to read, with a confidence score. You can correct a block's type or speaker, and corrections are saved per screenplay.
-- **Character voices.** Female, male and gender-neutral (blended) voices are available. Voices are assigned automatically, with a suggestion based on pronouns in the script, and are never forced to a binary choice.
+- **Character voices.** Female, male and gender-neutral (blended) voices are available. Voices are cast from how the script describes each character: gender from pronouns, the introduction ("a human boy", "his left eye") and the name itself ("UNKNOWN FEMALE", "DRAGON QUEEN"); age from "(40s)", "14", "elderly", "a young boy". A man never gets a female voice (or the reverse), and the closest age comes next. Hover a name to see why; a "?" marks characters the script never describes. Gender ("any" is allowed) and Age can be changed in the cast list, which re-picks and plays a matching voice. Voices you choose yourself are never replaced.
   - Per character you can set the voice, speed, pitch and default emotion.
   - You can rename or merge characters that were detected incorrectly.
   - The narrator has its own voice.
@@ -106,6 +106,8 @@ Then:
 | Ctrl+O | Open |
 | Ctrl+L | Voice Lab |
 | Ctrl+B | Show / hide the right-hand panel |
+| Ctrl+C / Esc | Copy selected PDF text / clear selection |
+| F1 | Show all keyboard shortcuts |
 | Ctrl+I | Script Inspector |
 | Ctrl + / Ctrl − / Ctrl+0 | Zoom in / zoom out / fit width |
 
@@ -130,6 +132,25 @@ Then:
 - **Expressiveness** (Subtle / Normal / Dramatic, default Dramatic) scales emotions and pauses. In Dramatic mode the narrator infers a mood from action lines and short punchy lines are slowed. Pauses are longer at scene and speaker changes.
 
 All of this can be switched off or turned down under Settings → *Emotion* and *Sound design*.
+
+## Optional online voices (free, no account)
+
+Settings → Speech engine → **Microsoft Edge voices (online, free)** adds 47 English neural voices, including two child voices (Ana, US and Maisie, UK), with exact word timing. It uses the free `edge-tts` package, so there's no API key or sign-up.
+
+Before switching, note what this means:
+
+- **The text of each sentence is sent to Microsoft**, and reading needs internet while new sentences are generated. Audio already generated is cached.
+- It's an unofficial use of Edge's *Read Aloud* service, not a documented commercial API, so it may stop working at any time.
+- Microsoft blocks SSML emotion styles on this service, so emotions use pace, pitch, loudness and emphasis, as with Kokoro.
+
+The app asks for your consent the first time you switch. Kokoro remains the private, offline default. I checked the alternatives: Google's Gemini TTS has real emotion control but its free tier is only about 10 requests a day, and ElevenLabs and similar services need an account with small free quotas.
+
+## Copying text from the PDF
+
+- **Select:** drag across the text in the PDF (it turns blue), or double-click to select a line.
+- **Copy:** press **Ctrl+C** or right-click → Copy. Line breaks are kept as they appear on the page.
+- **More options:** right-click also offers *Copy all text on this page*, *Select all on this page* and *Read from here*. **Esc** clears the selection.
+- **Jump:** a plain click still jumps to that sentence.
 
 ## Word synchronisation
 

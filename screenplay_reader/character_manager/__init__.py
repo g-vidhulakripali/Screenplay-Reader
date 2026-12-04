@@ -1,3 +1,3 @@
-from .manager import PRESENTATIONS, CharacterManager, VoiceProfile
+from .manager import AGES, PRESENTATIONS, CharacterManager, VoiceProfile, voice_cost
 
-__all__ = ["PRESENTATIONS", "CharacterManager", "VoiceProfile"]
+__all__ = ["AGES", "PRESENTATIONS", "CharacterManager", "VoiceProfile", "voice_cost"]

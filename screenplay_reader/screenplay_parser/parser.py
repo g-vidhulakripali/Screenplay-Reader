@@ -17,6 +17,7 @@ from ..pdf_engine.document import PdfDocument, ScannedPdfError, find_tessdata
 from ..pdf_engine.furniture import detect_furniture
 from ..pdf_engine.models import PageText
 from .classifier import classify, split_cue
+from .casting import infer_casting
 from .models import (BlockType, CharacterInfo, ParseOptions, ParseOverrides, Scene, Script)
 from .segmenter import build_segments
 
@@ -180,45 +181,13 @@ class ScreenplayParser:
         return self.parse_pages(pages, ocr_used, warnings)
 
 
-_POSSESSIVE = {"female": re.compile(r"\b(her|hers|herself)\b", re.IGNORECASE),
-               "male": re.compile(r"\b(his|himself)\b", re.IGNORECASE),
-               "neutral": re.compile(r"\b(their|theirs|themself|themselves)\b", re.IGNORECASE)}
-_SUBJECT = {"female": re.compile(r"^she\b", re.IGNORECASE),
-            "male": re.compile(r"^he\b", re.IGNORECASE),
-            "neutral": re.compile(r"^they\b", re.IGNORECASE)}
-
-
 def _pronoun_hints(blocks, characters: dict[str, CharacterInfo]) -> None:
-    """Suggest (never force) a voice presentation from the pronouns used in
-    action lines right after a character is the subject of a sentence.
-
-    Signals: a possessive/reflexive pronoun later in the same sentence (weight 1)
-    and a subject pronoun opening the next sentence (weight 2). The hint is
-    only set when one presentation clearly dominates; otherwise 'any'. The user
-    always makes the final choice in the Characters tab."""
-    counts = {name: {"female": 0, "male": 0, "neutral": 0} for name in characters}
-    for b in blocks:
-        if b.type != BlockType.ACTION:
-            continue
-        sentences = re.split(r"(?<=[.!?])\s+", b.text)
-        for i, sent in enumerate(sentences):
-            hits = []
-            for n in characters:
-                m = re.search(r"\b" + re.escape(n) + r"\b", sent, re.IGNORECASE)
-                if m:
-                    hits.append((m.start(), m.end(), n))
-            if not hits:
-                continue
-            start, end, name = min(hits)
-            if start > 2:  # only trust sentences where the character is the subject
-                continue
-            rest = sent[end:]
-            nxt = sentences[i + 1] if i + 1 < len(sentences) else ""
-            for key in counts[name]:
-                counts[name][key] += len(_POSSESSIVE[key].findall(rest))
-                counts[name][key] += 2 * bool(_SUBJECT[key].search(nxt))
-    for name, c in counts.items():
-        total = sum(c.values())
-        best = max(c, key=c.get)
-        if total >= 2 and c[best] / total >= 0.75:
-            characters[name].pronoun_hint = best
+    """Suggest (never force) each character's gender presentation and age from
+    how the script describes them (see ``casting.py``). The user always makes
+    the final choice in the cast list."""
+    texts = [b.text for b in blocks if b.type == BlockType.ACTION]
+    for name, c in infer_casting(texts, list(characters)).items():
+        info = characters[name]
+        info.pronoun_hint = c.gender
+        info.age_years, info.age_band = c.age_years, c.age_band
+        info.casting_note, info.casting_sure = c.note, c.sure

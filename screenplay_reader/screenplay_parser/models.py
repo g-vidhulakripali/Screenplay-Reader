@@ -129,6 +129,15 @@ class CharacterInfo:
     first_page: int = 0
     aliases: set[str] = field(default_factory=set)
     pronoun_hint: str = "any"  # 'female' | 'male' | 'neutral' | 'any'
+    age_years: float | None = None  # from the script's description, if any
+    age_band: str = ""  # 'child' | 'younger' | 'adult' | 'mature' | 'older' | ''
+    casting_note: str = ""  # why: e.g. 'male (“his” in “40s, a desert goblin…”); mature ~45'
+    casting_sure: bool = False
+
+    @property
+    def casting_hint(self) -> dict:
+        return {"presentation": self.pronoun_hint, "age": self.age_band,
+                "note": self.casting_note, "sure": self.casting_sure}
 
 
 @dataclass
